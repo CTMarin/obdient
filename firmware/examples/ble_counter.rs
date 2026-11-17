@@ -1,25 +1,46 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
-use esp32_nimble::{BLEAdvertisementData, BLEDevice};
+use esp32_nimble::{
+    BLEAdvertisementData, BLEAdvertising, BLECharacteristic, BLEDevice, BLEServer, BLEService,
+    NimbleProperties,
+    utilities::{BleUuid, mutex::Mutex},
+    uuid128,
+};
 
 const DEVICE_NAME: &str = "obdient";
+const SERVICE_UUID: BleUuid = uuid128!("EEA10001-75B0-4912-A0B6-D5C23B017CC6");
+const COUNTER_UUID: BleUuid = uuid128!("EEA100FF-75B0-4912-A0B6-D5C23B017CC6");
 
 fn main() -> anyhow::Result<()> {
     esp_idf_svc::sys::link_patches();
     esp_idf_svc::log::EspLogger::initialize_default();
 
+    // BLE init
     let ble_device: &mut BLEDevice = BLEDevice::take();
     BLEDevice::set_device_name(DEVICE_NAME)?;
-    let ble_advertising = ble_device.get_advertising();
-    ble_advertising
-        .lock()
-        .set_data(BLEAdvertisementData::new().name(DEVICE_NAME))?;
 
-    ble_device.get_server().start()?;
+    // GATT
+    let server: &mut BLEServer = ble_device.get_server();
+    let service: Arc<Mutex<BLEService>> = server.create_service(SERVICE_UUID);
+    let counter_characteristic: Arc<Mutex<BLECharacteristic>> =
+        service.lock().create_characteristic(
+            COUNTER_UUID,
+            NimbleProperties::READ | NimbleProperties::NOTIFY,
+        );
+    counter_characteristic.lock().set_value(&0u32.to_le_bytes());
+    server.start()?;
+    server.ble_gatts_show_local();
+
+    // GAP
+    let ble_advertising: &Mutex<BLEAdvertising> = ble_device.get_advertising();
+    ble_advertising.lock().set_data(
+        BLEAdvertisementData::new()
+            .name(DEVICE_NAME)
+            .add_service_uuid(SERVICE_UUID),
+    )?;
     ble_advertising.lock().start()?;
 
     loop {
         std::thread::sleep(Duration::from_secs(1));
     }
 }
-
