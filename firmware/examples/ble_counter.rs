@@ -38,6 +38,22 @@ fn main() -> anyhow::Result<()> {
                 desc.mtu()
             )
         });
+    server.on_connect(|_server, desc| {
+        log::info!(
+            "connect: conn_handle={} address={} interval={} latency={} timeout={}",
+            desc.conn_handle(),
+            desc.address(),
+            desc.interval(),
+            desc.latency(),
+            desc.timeout()
+        )
+    });
+    server.on_disconnect(|desc, reason| {
+        log::info!(
+            "disconnect: conn_handle={} reason={reason:?}",
+            desc.conn_handle()
+        )
+    });
     server.start()?;
     server.ble_gatts_show_local();
 
