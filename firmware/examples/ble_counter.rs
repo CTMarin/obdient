@@ -28,6 +28,16 @@ fn main() -> anyhow::Result<()> {
             NimbleProperties::READ | NimbleProperties::NOTIFY,
         );
     counter_characteristic.lock().set_value(&0u32.to_le_bytes());
+    counter_characteristic
+        .lock()
+        .on_subscribe(|_characteristic, desc, subscription| {
+            log::info!(
+                "subscribe: conn_handle={} flags={:?} mtu={}",
+                desc.conn_handle(),
+                subscription,
+                desc.mtu()
+            )
+        });
     server.start()?;
     server.ble_gatts_show_local();
 
@@ -40,7 +50,14 @@ fn main() -> anyhow::Result<()> {
     )?;
     ble_advertising.lock().start()?;
 
+    let mut counter: u32 = 0;
     loop {
         std::thread::sleep(Duration::from_secs(1));
+
+        counter += 1;
+        counter_characteristic
+            .lock()
+            .set_value(&counter.to_le_bytes())
+            .notify();
     }
 }
