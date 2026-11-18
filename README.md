@@ -10,8 +10,8 @@ Early, but it works end to end:
 
 - **Emulator:** polls [ELM327-emulator](https://github.com/Ircama/ELM327-emulator) over TCP.
 - **Real car:** reads live data from a 2012 Volkswagen (diesel) through a USB ELM327 adapter and the serial transport. See [real hardware](docs/real-hardware.md).
-- **ESP32-S3:** the same driver runs on the board. It polls the emulator over UART through a USB-UART adapter, and the Volkswagen through that same adapter, bridged on the laptop to the USB ELM327. A Wi-Fi example polls the emulator over TCP. See [firmware](docs/firmware.md).
-- **Not yet:** a UART ELM327 wired straight to the board, and a second car.
+- **ESP32-S3:** the same driver runs on the board. It polls the emulator over UART through a USB-UART adapter, and the Volkswagen through that same adapter, bridged on the laptop to the USB ELM327. A Wi-Fi example polls the emulator over TCP, and a BLE example sends a test counter to a phone. See [firmware](docs/firmware.md).
+- **Not yet:** a UART ELM327 wired straight to the board, a second car, and live readings over BLE.
 
 ## What it reads
 
@@ -75,7 +75,7 @@ cd firmware
 cargo espflash flash --monitor --baud 921600
 ```
 
-Toolchain setup, the examples (wiring check, AT probe, Wi-Fi) and what I checked on the board are in [docs/firmware.md](docs/firmware.md).
+Toolchain setup, the examples (wiring check, AT probe, Wi-Fi, BLE) and what I checked on the board are in [docs/firmware.md](docs/firmware.md).
 
 ## How it works
 
@@ -119,7 +119,9 @@ The unit tests use a mock transport, so they need no hardware. The serial tests 
 - [x] Run it on my ESP32-S3 over UART against the emulator, through a USB-UART adapter
 - [x] Run it on my ESP32-S3 talking to a real ELM327 over UART, bridged through the laptop
 - [x] Detect a silent adapter within one response timeout, and keep the ESP32-S3 polling after a failed session
+- [x] Send a test value from the ESP32-S3 to a phone over BLE
 - [ ] Wire a UART ELM327 straight to the ESP32-S3
+- [ ] Stream live readings to a phone over BLE
 
 ## License
 
