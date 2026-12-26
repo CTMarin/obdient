@@ -93,9 +93,10 @@ transport   moves bytes (TCP or serial)
 - **Transport** is a trait (`read`, `write_all`, `reconnect`), so TCP, serial and the firmware's UART plug in without touching the protocol code.
 - **The library never prints.** `session::run` reports what happens as events, and the CLI and the firmware each decide how to show them.
 - **Errors have a kind** (transient, PID unavailable, vehicle unavailable, connection lost), and the poller acts on it: retry with backoff, skip the PID, wait for the vehicle or reconnect.
+- **Readings for other devices.** `wire_format.rs` sits beside these layers and encodes the readings as a compact binary message for a client, such as a phone app.
 - **Framing and resync.** It reads until the `>` prompt, with a deadline, and drains a late answer before the next command so it isn't taken as the answer to the new one.
 
-Details and the reasoning behind each decision: [docs/design.md](docs/design.md).
+Details and the reasoning behind each decision: [docs/design.md](docs/design.md). The bytes sent to clients: [docs/wire-format.md](docs/wire-format.md).
 
 ## Tests
 
@@ -120,6 +121,7 @@ The unit tests use a mock transport, so they need no hardware. The serial tests 
 - [x] Run it on my ESP32-S3 talking to a real ELM327 over UART, bridged through the laptop
 - [x] Detect a silent adapter within one response timeout, and keep the ESP32-S3 polling after a failed session
 - [x] Send a test value from the ESP32-S3 to a phone over BLE
+- [x] Define the binary message that carries the readings to a phone
 - [ ] Wire a UART ELM327 straight to the ESP32-S3
 - [ ] Stream live readings to a phone over BLE
 
