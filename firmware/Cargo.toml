@@ -16,10 +16,10 @@ opt-level = "z"
 
 [dependencies]
 log = "0.4"
-esp-idf-svc = { version = "0.53", features = ["critical-section"] }
+esp-idf-svc = { version = "0.54", features = ["critical-section"] }
 obdient = { path = "../obdient", default-features = false }
 anyhow = "1.0.104"
-esp32-nimble = "0.13.0"
+esp32-nimble = "0.14.0"
 
 [build-dependencies]
 embuild = "0.33.5"
