@@ -13,6 +13,9 @@ use obdient::{
 };
 
 const DEVICE_NAME: &str = "obdient";
+const DEVICE_INFORMATION_SERVICE_UUID: BleUuid = BleUuid::Uuid16(0x180A);
+const FIRMWARE_VERSION_UUID: BleUuid = BleUuid::Uuid16(0x2A26);
+const FIRMWARE_VERSION: &str = env!("CARGO_PKG_VERSION");
 const SERVICE_UUID: BleUuid = uuid128!("EEA10001-75B0-4912-A0B6-D5C23B017CC6");
 const READINGS_UUID: BleUuid = uuid128!("EEA10002-75B0-4912-A0B6-D5C23B017CC6");
 const STATUS_UUID: BleUuid = uuid128!("EEA10003-75B0-4912-A0B6-D5C23B017CC6");
@@ -76,6 +79,15 @@ impl BleServer {
                 desc.conn_handle()
             )
         });
+
+        let device_information: Arc<Mutex<BLEService>> =
+            server.create_service(DEVICE_INFORMATION_SERVICE_UUID);
+        device_information
+            .lock()
+            .create_characteristic(FIRMWARE_VERSION_UUID, NimbleProperties::READ)
+            .lock()
+            .set_value(FIRMWARE_VERSION.as_bytes());
+
         server.start()?;
 
         // GAP
