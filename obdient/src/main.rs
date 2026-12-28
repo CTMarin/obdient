@@ -57,7 +57,12 @@ fn run<T: Transport>(transport: T, interval_ms: u64) -> Result<(), ObdError> {
     };
 
     session::run(transport, &config, |event| match event {
-        SessionEvent::Unsupported(pid) => eprintln!("PID {pid:?}: not supported by vehicle"),
+        SessionEvent::AdapterReady => eprintln!("adapter ready"),
+        SessionEvent::VehicleReady { unsupported, .. } => {
+            for pid in unsupported {
+                eprintln!("PID {pid:?}: not supported by vehicle");
+            }
+        }
         SessionEvent::Report(report) => print_report(report),
         SessionEvent::VehicleUnavailable(error) => eprintln!("{error}"),
         SessionEvent::ConnectionLost(error) => eprintln!("connection lost: {error}, reconnecting"),

@@ -52,7 +52,11 @@ impl Default for SessionConfig {
 
 #[derive(Debug)]
 pub enum SessionEvent<'a> {
-    Unsupported(Pid),
+    AdapterReady,
+    VehicleReady {
+        supported: &'a [Pid],
+        unsupported: &'a [Pid],
+    },
     Report(&'a CycleReport),
     VehicleUnavailable(&'a ObdError),
     ConnectionLost(&'a ObdError),
@@ -75,6 +79,8 @@ pub fn run<T: Transport>(
 
     elm327_driver.initialize()?;
 
+    on_event(SessionEvent::AdapterReady);
+
     let supported_pids_mask: SupportedPidsMask =
         wait_for_supported_pids(&mut elm327_driver, config.vehicle_retry_interval, |error| {
             on_event(SessionEvent::WaitingForVehicle(error))
@@ -84,9 +90,11 @@ pub fn run<T: Transport>(
         .iter()
         .copied()
         .partition(|pid| supported_pids_mask.contains(*pid));
-    for pid in unsupported_pids {
-        on_event(SessionEvent::Unsupported(pid))
-    }
+
+    on_event(SessionEvent::VehicleReady {
+        supported: &supported_pids,
+        unsupported: &unsupported_pids,
+    });
 
     let mut poller: Poller<T> = Poller::new(
         elm327_driver,
@@ -129,7 +137,11 @@ mod tests {
     /// Owned copy of a `SessionEvent`, so a test can keep the events after `run` returns.
     #[derive(Debug, PartialEq)]
     enum Recorded {
-        Unsupported(Pid),
+        AdapterReady,
+        VehicleReady {
+            supported: Vec<Pid>,
+            unsupported: Vec<Pid>,
+        },
         Report {
             readings: Vec<String>,
             failures: Vec<(Pid, ObdError)>,
@@ -149,7 +161,14 @@ mod tests {
     impl From<SessionEvent<'_>> for Recorded {
         fn from(event: SessionEvent<'_>) -> Self {
             match event {
-                SessionEvent::Unsupported(pid) => Recorded::Unsupported(pid),
+                SessionEvent::AdapterReady => Recorded::AdapterReady,
+                SessionEvent::VehicleReady {
+                    supported,
+                    unsupported,
+                } => Recorded::VehicleReady {
+                    supported: supported.to_vec(),
+                    unsupported: unsupported.to_vec(),
+                },
                 SessionEvent::Report(report) => Recorded::Report {
                     readings: report
                         .readings
@@ -247,6 +266,13 @@ mod tests {
         reads
     }
 
+    fn vehicle_ready_with(pid: Pid) -> Recorded {
+        Recorded::VehicleReady {
+            supported: vec![pid],
+            unsupported: vec![],
+        }
+    }
+
     fn last_report_dropping(pid: Pid) -> Recorded {
         Recorded::Report {
             readings: vec![],
@@ -269,7 +295,7 @@ mod tests {
     }
 
     #[test]
-    fn given_unsupported_pid_in_config_when_run_then_reports_it_before_polling() {
+    fn given_unsupported_pid_in_config_when_run_then_vehicle_ready_separates_it_before_polling() {
         let (_, actual) = run_recording(
             reads(vec![Ok(b"41 0C 14 5F \r\r>".to_vec()), unknown_command()]),
             vec![],
@@ -277,7 +303,11 @@ mod tests {
         );
 
         let expected: Vec<Recorded> = vec![
-            Recorded::Unsupported(Pid::FuelTankLevel),
+            Recorded::AdapterReady,
+            Recorded::VehicleReady {
+                supported: vec![Pid::EngineSpeed],
+                unsupported: vec![Pid::FuelTankLevel],
+            },
             Recorded::Report {
                 readings: vec!["EngineSpeed(1303.75)".to_string()],
                 failures: vec![],
@@ -285,6 +315,24 @@ mod tests {
             },
             last_report_dropping(Pid::EngineSpeed),
         ];
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn given_vehicle_supporting_no_configured_pid_when_run_then_reports_vehicle_ready_and_ends() {
+        let actual = run_recording(reads(vec![]), vec![], vec![Pid::FuelTankLevel]);
+
+        let expected: (Result<(), ObdError>, Vec<Recorded>) = (
+            Ok(()),
+            vec![
+                Recorded::AdapterReady,
+                Recorded::VehicleReady {
+                    supported: vec![],
+                    unsupported: vec![Pid::FuelTankLevel],
+                },
+            ],
+        );
 
         assert_eq!(actual, expected);
     }
@@ -298,7 +346,9 @@ mod tests {
         let (_, actual) = run_recording(reads, vec![], vec![Pid::EngineSpeed]);
 
         let expected: Vec<Recorded> = vec![
+            Recorded::AdapterReady,
             Recorded::WaitingForVehicle(ObdError::NoData),
+            vehicle_ready_with(Pid::EngineSpeed),
             last_report_dropping(Pid::EngineSpeed),
         ];
 
@@ -314,6 +364,8 @@ mod tests {
         );
 
         let expected: Vec<Recorded> = vec![
+            Recorded::AdapterReady,
+            vehicle_ready_with(Pid::EngineSpeed),
             Recorded::VehicleUnavailable(ObdError::NoVehicleResponse),
             last_report_dropping(Pid::EngineSpeed),
         ];
@@ -330,6 +382,8 @@ mod tests {
         let (_, actual) = run_recording(reads(answers), vec![], vec![Pid::EngineSpeed]);
 
         let expected: Vec<Recorded> = vec![
+            Recorded::AdapterReady,
+            vehicle_ready_with(Pid::EngineSpeed),
             Recorded::ConnectionLost(ObdError::Transport(TransportError::Disconnected)),
             Recorded::Reconnected,
             last_report_dropping(Pid::EngineSpeed),
@@ -357,6 +411,8 @@ mod tests {
         );
 
         let expected: Vec<Recorded> = vec![
+            Recorded::AdapterReady,
+            vehicle_ready_with(Pid::EngineSpeed),
             Recorded::ConnectionLost(ObdError::AdapterNotResponding),
             Recorded::Reconnected,
             last_report_dropping(Pid::EngineSpeed),
@@ -378,6 +434,8 @@ mod tests {
         );
 
         let expected: Vec<Recorded> = vec![
+            Recorded::AdapterReady,
+            vehicle_ready_with(Pid::EngineSpeed),
             Recorded::ConnectionLost(ObdError::Transport(TransportError::Disconnected)),
             Recorded::ReconnectAttemptFailed {
                 attempt: 1,
@@ -421,6 +479,8 @@ mod tests {
         );
 
         let expected: Vec<Recorded> = vec![
+            Recorded::AdapterReady,
+            vehicle_ready_with(Pid::EngineSpeed),
             Recorded::ConnectionLost(ObdError::Transport(TransportError::Disconnected)),
             Recorded::ReconnectAttemptFailed {
                 attempt: 1,

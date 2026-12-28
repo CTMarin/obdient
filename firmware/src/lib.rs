@@ -5,7 +5,12 @@ pub mod transport;
 
 pub fn log_event(event: SessionEvent) {
     match event {
-        SessionEvent::Unsupported(pid) => log::warn!("PID {pid:?}: not supported by vehicle"),
+        SessionEvent::AdapterReady => log::info!("adapter ready"),
+        SessionEvent::VehicleReady { unsupported, .. } => {
+            for pid in unsupported {
+                log::warn!("PID {pid:?}: not supported by vehicle");
+            }
+        }
         SessionEvent::Report(report) => print_report(report),
         SessionEvent::VehicleUnavailable(error) => log::warn!("{error}"),
         SessionEvent::ConnectionLost(error) => {
