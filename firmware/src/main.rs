@@ -6,10 +6,11 @@ use esp_idf_svc::hal::{
     uart::{UartConfig, UartDriver},
     units::Hertz,
 };
-use firmware::{ble::ReadingsNotifier, log_event, transport::uart::UartTransport};
+use firmware::{ble::BleServer, log_event, transport::uart::UartTransport};
 use obdient::{
     error::ObdError,
     session::{self, SessionConfig, SessionEvent},
+    status::DeviceStatus,
 };
 
 const READ_TIMEOUT: Duration = Duration::from_millis(100);
@@ -35,13 +36,18 @@ fn main() -> anyhow::Result<()> {
     let mut uart_transport: UartTransport = UartTransport::new(uart, READ_TIMEOUT);
     let session_config: SessionConfig = SessionConfig::default();
 
-    let mut readings_notifier: ReadingsNotifier = ReadingsNotifier::start()?;
+    let mut device_status: DeviceStatus = DeviceStatus::default();
+    let mut ble_server: BleServer = BleServer::start(&device_status)?;
 
     loop {
         let result: Result<(), ObdError> =
             session::run(&mut uart_transport, &session_config, |event| {
-                handle_event(event, &mut readings_notifier)
+                handle_event(event, &mut device_status, &mut ble_server)
             });
+
+        if device_status.apply_session_end(&result) {
+            ble_server.notify_status(&device_status);
+        }
 
         match result {
             Ok(()) => log::warn!("no PIDs left to poll, restarting in {SESSION_RESTART_DELAY:?}"),
@@ -53,9 +59,12 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
-fn handle_event(event: SessionEvent, readings_notifier: &mut ReadingsNotifier) {
+fn handle_event(event: SessionEvent, device_status: &mut DeviceStatus, ble_server: &mut BleServer) {
+    if device_status.apply_event(&event) {
+        ble_server.notify_status(device_status);
+    }
     if let SessionEvent::Report(report) = &event {
-        readings_notifier.notify(&report.readings);
+        ble_server.notify_readings(&report.readings);
     }
     log_event(event);
 }

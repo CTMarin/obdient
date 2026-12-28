@@ -6,20 +6,26 @@ use esp32_nimble::{
     utilities::{BleUuid, mutex::Mutex},
     uuid128,
 };
-use obdient::{pid::Reading, wire_format::encode_readings};
+use obdient::{
+    pid::Reading,
+    status::DeviceStatus,
+    wire_format::{encode_readings, encode_status},
+};
 
 const DEVICE_NAME: &str = "obdient";
 const SERVICE_UUID: BleUuid = uuid128!("EEA10001-75B0-4912-A0B6-D5C23B017CC6");
 const READINGS_UUID: BleUuid = uuid128!("EEA10002-75B0-4912-A0B6-D5C23B017CC6");
+const STATUS_UUID: BleUuid = uuid128!("EEA10003-75B0-4912-A0B6-D5C23B017CC6");
 const MIN_MTU: u16 = 31;
 
-pub struct ReadingsNotifier {
-    characteristic: Arc<Mutex<BLECharacteristic>>,
+pub struct BleServer {
+    readings: Arc<Mutex<BLECharacteristic>>,
+    status: Arc<Mutex<BLECharacteristic>>,
     sequence: u16,
 }
 
-impl ReadingsNotifier {
-    pub fn start() -> anyhow::Result<Self> {
+impl BleServer {
+    pub fn start(initial_status: &DeviceStatus) -> anyhow::Result<Self> {
         // BLE init
         let ble_device: &mut BLEDevice = BLEDevice::take();
         BLEDevice::set_device_name(DEVICE_NAME)?;
@@ -28,10 +34,16 @@ impl ReadingsNotifier {
         let server: &mut BLEServer = ble_device.get_server();
         let service: Arc<Mutex<BLEService>> = server.create_service(SERVICE_UUID);
 
-        let characteristic: Arc<Mutex<BLECharacteristic>> = service
+        let readings: Arc<Mutex<BLECharacteristic>> = service
             .lock()
             .create_characteristic(READINGS_UUID, NimbleProperties::NOTIFY);
-        characteristic
+        let status: Arc<Mutex<BLECharacteristic>> = service.lock().create_characteristic(
+            STATUS_UUID,
+            NimbleProperties::READ | NimbleProperties::NOTIFY,
+        );
+
+        status.lock().set_value(&encode_status(initial_status));
+        readings
             .lock()
             .on_subscribe(|_characteristic, desc, subscription| {
                 log::info!(
@@ -47,6 +59,7 @@ impl ReadingsNotifier {
                     );
                 }
             });
+
         server.on_connect(|_server, desc| {
             log::info!(
                 "connect: conn_handle={} address={} interval={} latency={} timeout={}",
@@ -75,14 +88,22 @@ impl ReadingsNotifier {
         ble_advertising.lock().start()?;
 
         Ok(Self {
-            characteristic,
+            readings,
+            status,
             sequence: 0,
         })
     }
 
-    pub fn notify(&mut self, readings: &[Reading]) {
+    pub fn notify_readings(&mut self, readings: &[Reading]) {
         let message: Vec<u8> = encode_readings(self.sequence, readings);
-        self.characteristic.lock().set_value(&message).notify();
+        self.readings.lock().set_value(&message).notify();
         self.sequence = self.sequence.wrapping_add(1);
+    }
+
+    pub fn notify_status(&self, status: &DeviceStatus) {
+        self.status
+            .lock()
+            .set_value(&encode_status(status))
+            .notify();
     }
 }
