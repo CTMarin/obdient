@@ -1,5 +1,6 @@
 use obdient::{poller::CycleReport, session::SessionEvent};
 
+pub mod ble;
 pub mod transport;
 
 pub fn log_event(event: SessionEvent) {
