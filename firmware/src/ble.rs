@@ -113,6 +113,7 @@ impl BleServer {
     }
 
     pub fn notify_status(&self, status: &DeviceStatus) {
+        log::info!("status: {status:?}");
         self.status
             .lock()
             .set_value(&encode_status(status))
