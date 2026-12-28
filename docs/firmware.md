@@ -114,11 +114,17 @@ The board is the GATT server and the phone the client. It serves one custom serv
 | `0x180A`                               | Device Information                     |            |
 | `0x2A26`                               | Firmware version, as text              | Read       |
 
-The custom UUIDs share one random base and only differ in digits 5 to 8, so the ones that belong together are easy to spot. The short ones are assigned by the Bluetooth SIG, so any BLE app knows what they mean. The advertising packet carries the name and the service UUID, and the board advertises again after every disconnect.
+The custom UUIDs share one random base and only differ in digits 5 to 8, so the ones that belong together are easy to spot. The short ones are assigned by the Bluetooth SIG, so any BLE app knows what they mean. The advertising packet carries the name and the service UUID, and the board advertises again after every disconnect. It takes one phone at a time: while one is connected, it doesn't advertise.
 
-After each polling cycle the board sends the readings as one notification to every phone subscribed to them. When the vehicle or the adapter stops answering, there are no readings and the notifications stop. Readings can't be read on demand, because the last value could be old and the message has no timestamp to tell.
+After each polling cycle the board sends the readings as one notification, if the phone is subscribed to them. When the vehicle or the adapter stops answering, there are no readings and the notifications stop. Readings can't be read on demand, because the last value could be old and the message has no timestamp to tell.
 
 Status tells the phone why there are no readings: the adapter doesn't answer, or the vehicle doesn't. The board keeps it up to date, so a phone that has just connected can read it, and notifies it only when it changes. A session that fails again and again while the adapter is away doesn't repeat it.
+
+The polling doesn't depend on the phone, which can leave at any moment. A client has to do this each time it connects:
+
+1. Subscribe to Readings and Status. The board doesn't remember the subscriptions of the last connection.
+2. Read Status, to know the current state without waiting for a change.
+3. Look at the sequence number of the readings. A jump is the number of messages missed while it was away. If it starts again near 0, the board has restarted.
 
 The firmware version is the one in `firmware/Cargo.toml`. The code is in `firmware/src/ble.rs`.
 
@@ -134,11 +140,11 @@ cargo espflash flash --monitor --baud 921600 --example ble_counter   # test coun
 
 1. Find `obdient` in the scanner and connect.
 2. Open the custom service and subscribe to a characteristic (the icon with several down arrows). nRF Connect shows Readings and Status as raw bytes, because it doesn't know the format. For the counter, show the value as UInt32 to read it as a number.
-3. The board logs each status change, and each connect, subscription to Readings and disconnect, with the connection parameters, the MTU and the disconnect reason. It warns if the MTU is too small for a message with all the readings.
+3. The board logs each status change, and each connect, subscription and disconnect, with the connection parameters, the MTU and the disconnect reason. It warns if the MTU is too small for a message with all the readings.
 
 - iOS caches the services of a device. If nRF Connect shows old services after a reflash, turn Bluetooth off and on in the phone's settings.
 - The address in the connect log is a random one that iOS changes over time, so it doesn't identify the phone.
-- Every connect also logs `unhandled event: 38`. ESP-IDF v6.1's NimBLE sends a second connect event that `esp32-nimble` 0.13.0 doesn't handle. It's harmless.
+- Known gap: if a connection fails before it's complete, the board may not advertise again until it's reset. I found it by reading the source of NimBLE and `esp32-nimble` 0.14.0 and have never seen it happen. The fix belongs in the crate.
 
 ## What I checked on the board
 
@@ -159,4 +165,7 @@ cargo espflash flash --monitor --baud 921600 --example ble_counter   # test coun
   - It went from connected to vehicle unavailable with `engineoff`, and back when the engine started. A phone that connected in between read the right state.
   - With the emulator stopped, the status changed to adapter unavailable once, while three sessions in a row failed. With the emulator back, it went to connecting and then to connected, just before the first readings.
   - The fuel tank level, which the emulator doesn't support, wasn't in the list.
+- A phone that goes away, with the emulator over UART:
+  - Without a goodbye (I forced a restart of the iPhone), the board logged `Connection Timeout` and the polling kept its pace. The phone then connected again without a reset of the board.
+  - `ble_counter`, changed to send about 1000 notifications per second, didn't panic or reset when the phone disconnected while it was sending. The `resource exhaustion` warnings it logs only mean that the radio can't keep up with that rate.
 - nRF Connect read the firmware version (`0.1.0`), and showed it as raw bytes.

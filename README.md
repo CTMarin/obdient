@@ -125,6 +125,7 @@ The unit tests use a mock transport, so they need no hardware. The serial tests 
 - [ ] Wire a UART ELM327 straight to the ESP32-S3
 - [x] Stream live readings to a phone over BLE
 - [x] Tell the phone whether the adapter and the vehicle answer, and which values the vehicle offers
+- [x] Keep polling when the phone disconnects, and let it connect again
 
 ## License
 
