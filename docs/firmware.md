@@ -2,7 +2,7 @@
 
 Back to the [README](../README.md).
 
-`firmware/` runs the same driver on an ESP32-S3 (ESP32-S3-DevKitC-1) with ESP-IDF (Rust std). It polls the adapter over the board's UART with the same polling loop as the CLI (`session::run`) and writes the readings to the ESP-IDF log. On the bench a USB-UART adapter stands in for a UART ELM327, so the board talks UART and the emulator answers from the computer at the other end of the cable. In the car, the laptop bridges that same adapter to a USB ELM327 (see [Real car through the laptop](#real-car-through-the-laptop)).
+`firmware/` runs the same driver on an ESP32-S3 (ESP32-S3-DevKitC-1) with ESP-IDF (Rust std). It polls the adapter over the board's UART with the same polling loop as the CLI (`session::run`), writes the readings to the ESP-IDF log and sends them to a phone over [BLE](#ble). On the bench a USB-UART adapter stands in for a UART ELM327, so the board talks UART and the emulator answers from the computer at the other end of the cable. In the car, the laptop bridges that same adapter to a USB ELM327 (see [Real car through the laptop](#real-car-through-the-laptop)).
 
 It needs the Xtensa Rust toolchain and two tools:
 
@@ -104,18 +104,30 @@ socat -d -d -v /dev/cu.usbserial-<FT232RL>,ispeed=38400,ospeed=38400,rawer,cloca
 
 BLE goes through NimBLE, the ESP-IDF Bluetooth host Espressif recommends when only BLE is needed (the ESP32-S3 has no Bluetooth Classic anyway), with the `esp32-nimble` crate. It's enabled in `sdkconfig.defaults`, so every binary is built with it, and the linker drops it from the ones that don't use it.
 
-`ble_counter` is the first step towards live readings on a phone. The board is the GATT server and the phone the client. The board serves one custom service, `EEA10001-75B0-4912-A0B6-D5C23B017CC6`, with a test counter, `EEA100FF-…`: a `u32` in little-endian that the phone can read, and that the board sends once per second as a notification to every phone subscribed to it. The UUIDs share one random base and only differ in digits 5 to 8, so the ones that belong together are easy to spot. The advertising packet carries the name and the service UUID, and the board advertises again after every disconnect.
+The board is the GATT server and the phone the client. It serves one custom service with one characteristic:
+
+| UUID                                   | What                                   | Properties |
+|----------------------------------------|----------------------------------------|------------|
+| `EEA10001-75B0-4912-A0B6-D5C23B017CC6` | The service                            |            |
+| `EEA10002-75B0-4912-A0B6-D5C23B017CC6` | Readings, in the [wire format](wire-format.md) | Notify |
+
+The UUIDs share one random base and only differ in digits 5 to 8, so the ones that belong together are easy to spot. The advertising packet carries the name and the service UUID, and the board advertises again after every disconnect.
+
+After each polling cycle the board sends the readings as one notification to every phone subscribed to them. When the vehicle or the adapter stops answering, there are no readings and the notifications stop. Readings can't be read on demand, because the last value could be old and the message has no timestamp to tell. The code is in `firmware/src/ble.rs`.
+
+The `ble_counter` example checks BLE without an adapter. It serves the same service with a test counter instead, `EEA100FF-…`: a `u32` in little-endian that the phone can read, and that the board notifies once per second.
 
 To try it with nRF Connect on a phone:
 
 ```sh
 cd firmware
-cargo espflash flash --monitor --baud 921600 --example ble_counter
+cargo espflash flash --monitor --baud 921600                         # live readings
+cargo espflash flash --monitor --baud 921600 --example ble_counter   # test counter
 ```
 
 1. Find `obdient` in the scanner and connect.
-2. Open the service and subscribe to the counter (the icon with several down arrows). Show the value as UInt32 to read it as a number.
-3. The board logs each connect, subscribe and disconnect, with the connection parameters, the MTU and the disconnect reason.
+2. Open the service and subscribe to the characteristic (the icon with several down arrows). nRF Connect shows the readings as raw bytes, because it doesn't know the format. For the counter, show the value as UInt32 to read it as a number.
+3. The board logs each connect, subscribe and disconnect, with the connection parameters, the MTU and the disconnect reason. It warns if the MTU is too small for a message with all the readings.
 
 - iOS caches the services of a device. If nRF Connect shows old services after a reflash, turn Bluetooth off and on in the phone's settings.
 - The address in the connect log is a random one that iOS changes over time, so it doesn't identify the phone.
@@ -130,8 +142,9 @@ cargo espflash flash --monitor --baud 921600 --example ble_counter
   - Four failed reconnect attempts, each a silent `ATI` (2.1 s) plus the backoff, and `session ended: ..., restarting in 5s` 25.5 s after the loss. There's no "attempt 5/5" line: the last attempt's error is the one `session ended` shows.
   - Then a new session every 7.1 s (the 5 s wait plus the silent `ATI`), without a reset.
   - With the emulator back, the next session read again 3.8 s after it started.
-- If the adapter answers again during the reconnect attempts, the session carries on and logs `reconnected`. A unit test covers that; on the board I only let the attempts run out.
+- If the adapter answers again during the reconnect attempts, the session carries on and logs `reconnected`. On the board, the emulator came back during the last attempt and the readings followed 1 s later.
 - The emulator doesn't exit when its serial device disappears: it keeps looping on read errors. After plugging the adapter back in, stop it and start it again.
 - On the 2012 Volkswagen, through the laptop bridge, it reads the same values as the CLI: idle around 780 rpm, revs up to 2432 rpm, one cycle about every 1.27 s. Unplugging the adapter from the car gives `CAN ERROR` on every PID for two cycles, then the readings come back without a reset. Since then a cycle like that is reported as the vehicle not responding; I haven't re-checked it in the car. With the ignition off it reports that the vehicle is not responding, and it picks up again once the engine starts.
 - Every board reset puts one stray byte on the TX line. The emulator ignores it, but a real ELM327 keeps it until the next CR, so it read `<byte>ATZ` and answered `?`, and the session ended. The driver now sends a throwaway `ATI` before `ATZ` to absorb it (see [design](design.md#decisions)).
 - Over BLE, nRF Connect on an iPhone finds `ble_counter` as `obdient` with its service UUID. After subscribing, the counter goes up once per second, and it stops after unsubscribing. When the phone disconnects, from the app or by turning Bluetooth off (`Remote User Terminated Connection` and `Connection Timeout` in the log), the board advertises again and the phone reconnects without a reset. The MTU is 256, negotiated about 330 ms after connecting.
+- Live readings over BLE, with the emulator over UART: two notifications, once decoded, matched the values in the board's log for the same cycle. The sequence number kept counting through a session restart and while the phone was disconnected, and the polling kept its pace (about 1.08 s per cycle) with and without a phone.

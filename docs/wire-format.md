@@ -2,7 +2,7 @@
 
 The bytes a device running `obdient` sends to its clients, such as a phone app. The code is in `obdient/src/wire_format.rs`.
 
-So far there is one message, with the readings of a polling cycle. The firmware doesn't send it yet: over BLE it will be the content of one notification. The format itself doesn't depend on BLE.
+So far there is one message, with the readings of a polling cycle. The firmware sends it over BLE, one message per notification (see [firmware](firmware.md#ble)). The format itself doesn't depend on BLE.
 
 ## Readings message, version 1
 

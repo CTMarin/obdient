@@ -10,8 +10,8 @@ Early, but it works end to end:
 
 - **Emulator:** polls [ELM327-emulator](https://github.com/Ircama/ELM327-emulator) over TCP.
 - **Real car:** reads live data from a 2012 Volkswagen (diesel) through a USB ELM327 adapter and the serial transport. See [real hardware](docs/real-hardware.md).
-- **ESP32-S3:** the same driver runs on the board. It polls the emulator over UART through a USB-UART adapter, and the Volkswagen through that same adapter, bridged on the laptop to the USB ELM327. A Wi-Fi example polls the emulator over TCP, and a BLE example sends a test counter to a phone. See [firmware](docs/firmware.md).
-- **Not yet:** a UART ELM327 wired straight to the board, a second car, and live readings over BLE.
+- **ESP32-S3:** the same driver runs on the board. It polls the emulator over UART through a USB-UART adapter, and the Volkswagen through that same adapter, bridged on the laptop to the USB ELM327. It sends the live readings to a phone over BLE. A Wi-Fi example polls the emulator over TCP. See [firmware](docs/firmware.md).
+- **Not yet:** a UART ELM327 wired straight to the board, a second car, and a phone app: for now a generic BLE app shows the raw bytes.
 
 ## What it reads
 
@@ -61,7 +61,7 @@ Pass exactly one of `--tcp` or `--serial`. On macOS `serialport` can't open the 
 
 ## ESP32-S3 firmware
 
-`firmware/` runs the same driver on an ESP32-S3 with ESP-IDF (Rust std) and writes the readings to the ESP-IDF log. It talks to the adapter over UART1, with 3.3 V logic at 38400 baud:
+`firmware/` runs the same driver on an ESP32-S3 with ESP-IDF (Rust std), writes the readings to the ESP-IDF log and sends them to a phone over BLE. It talks to the adapter over UART1, with 3.3 V logic at 38400 baud:
 
 | ESP32-S3    | Adapter |
 |-------------|---------|
@@ -123,7 +123,7 @@ The unit tests use a mock transport, so they need no hardware. The serial tests 
 - [x] Send a test value from the ESP32-S3 to a phone over BLE
 - [x] Define the binary message that carries the readings to a phone
 - [ ] Wire a UART ELM327 straight to the ESP32-S3
-- [ ] Stream live readings to a phone over BLE
+- [x] Stream live readings to a phone over BLE
 
 ## License
 
