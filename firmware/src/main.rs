@@ -6,7 +6,6 @@ use esp_idf_svc::hal::{
     uart::{UartConfig, UartDriver},
     units::Hertz,
 };
-use esp32_nimble::hid::REPORT_SIZE;
 use firmware::{ble::ReadingsNotifier, log_event, transport::uart::UartTransport};
 use obdient::{
     error::ObdError,
