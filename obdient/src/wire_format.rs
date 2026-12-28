@@ -1,10 +1,14 @@
-use crate::pid::{Pid, Reading};
+use crate::{
+    pid::{Pid, Reading},
+    status::{DeviceState, DeviceStatus},
+};
 
-const FORMAT_VERSION: u8 = 1;
+const READINGS_VERSION: u8 = 1;
+const STATUS_VERSION: u8 = 1;
 
 /// Encodes the readings of one polling cycle as a Readings message, format version 1.
 pub fn encode_readings(sequence: u16, readings: &[Reading]) -> Vec<u8> {
-    let mut encoded: Vec<u8> = vec![FORMAT_VERSION];
+    let mut encoded: Vec<u8> = vec![READINGS_VERSION];
     encoded.extend(sequence.to_le_bytes());
 
     for reading in readings {
@@ -14,6 +18,28 @@ pub fn encode_readings(sequence: u16, readings: &[Reading]) -> Vec<u8> {
     }
 
     encoded
+}
+
+/// Encodes the device status as a Status message, format version 1.
+pub fn encode_status(status: &DeviceStatus) -> Vec<u8> {
+    let mut encoded: Vec<u8> = vec![STATUS_VERSION];
+    encoded.extend(state_code(status.state()).to_le_bytes());
+    encoded.push(status.offered_pids().len() as u8);
+
+    for pid in status.offered_pids() {
+        encoded.push(value_id(*pid));
+    }
+
+    encoded
+}
+
+fn state_code(state: DeviceState) -> u8 {
+    match state {
+        DeviceState::Connecting => 0x01,
+        DeviceState::AdapterUnavailable => 0x02,
+        DeviceState::VehicleUnavailable => 0x03,
+        DeviceState::Connected => 0x04,
+    }
 }
 
 fn value_id(pid: Pid) -> u8 {
@@ -40,7 +66,22 @@ fn pid_and_value(reading: &Reading) -> (Pid, f32) {
 
 #[cfg(test)]
 mod tests {
+    use crate::{error::ObdError, session::SessionEvent};
+
     use super::*;
+
+    fn status_after(event: SessionEvent<'_>) -> DeviceStatus {
+        let mut status: DeviceStatus = DeviceStatus::default();
+        status.apply_event(&event);
+        status
+    }
+
+    fn connected_with(supported: &[Pid]) -> DeviceStatus {
+        status_after(SessionEvent::VehicleReady {
+            supported,
+            unsupported: &[],
+        })
+    }
 
     #[test]
     fn given_documented_example_when_encode_readings_then_returns_exact_bytes() {
@@ -99,6 +140,64 @@ mod tests {
     fn given_highest_sequence_when_encode_readings_then_returns_it_whole() {
         let expected: Vec<u8> = vec![0x01, 0xFF, 0xFF];
         let actual: Vec<u8> = encode_readings(u16::MAX, &[]);
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn given_documented_example_when_encode_status_then_returns_exact_bytes() {
+        let status: DeviceStatus = connected_with(&[
+            Pid::EngineSpeed,
+            Pid::VehicleSpeed,
+            Pid::EngineCoolantTemperature,
+            Pid::ThrottlePosition,
+        ]);
+
+        let expected: Vec<u8> = vec![
+            0x01, // version
+            0x04, // connected
+            0x04, // number of value IDs
+            0x01, 0x02, 0x03, 0x04, // value IDs
+        ];
+        let actual: Vec<u8> = encode_status(&status);
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn given_each_state_when_encode_status_then_uses_its_code_and_an_empty_list() {
+        let cases: [(DeviceStatus, u8); 4] = [
+            (DeviceStatus::default(), 0x01),
+            (
+                status_after(SessionEvent::ConnectionLost(
+                    &ObdError::AdapterNotResponding,
+                )),
+                0x02,
+            ),
+            (
+                status_after(SessionEvent::WaitingForVehicle(&ObdError::NoData)),
+                0x03,
+            ),
+            (connected_with(&[]), 0x04),
+        ];
+
+        for (status, state_code) in cases {
+            let expected: Vec<u8> = vec![0x01, state_code, 0x00];
+            let actual: Vec<u8> = encode_status(&status);
+
+            assert_eq!(actual, expected, "{status:?}");
+        }
+    }
+
+    #[test]
+    fn given_vehicle_lost_when_encode_status_then_keeps_the_value_ids() {
+        let mut status: DeviceStatus = connected_with(&[Pid::EngineSpeed, Pid::FuelTankLevel]);
+        status.apply_event(&SessionEvent::VehicleUnavailable(
+            &ObdError::NoVehicleResponse,
+        ));
+
+        let expected: Vec<u8> = vec![0x01, 0x03, 0x02, 0x01, 0x05];
+        let actual: Vec<u8> = encode_status(&status);
 
         assert_eq!(actual, expected);
     }
