@@ -6,8 +6,12 @@ use esp_idf_svc::hal::{
     uart::{UartConfig, UartDriver},
     units::Hertz,
 };
-use firmware::{log_event, transport::uart::UartTransport};
-use obdient::session::{self, SessionConfig};
+use esp32_nimble::hid::REPORT_SIZE;
+use firmware::{ble::ReadingsNotifier, log_event, transport::uart::UartTransport};
+use obdient::{
+    error::ObdError,
+    session::{self, SessionConfig, SessionEvent},
+};
 
 const READ_TIMEOUT: Duration = Duration::from_millis(100);
 const SESSION_RESTART_DELAY: Duration = Duration::from_secs(5);
@@ -32,8 +36,15 @@ fn main() -> anyhow::Result<()> {
     let mut uart_transport: UartTransport = UartTransport::new(uart, READ_TIMEOUT);
     let session_config: SessionConfig = SessionConfig::default();
 
+    let mut readings_notifier: ReadingsNotifier = ReadingsNotifier::start()?;
+
     loop {
-        match session::run(&mut uart_transport, &session_config, log_event) {
+        let result: Result<(), ObdError> =
+            session::run(&mut uart_transport, &session_config, |event| {
+                handle_event(event, &mut readings_notifier)
+            });
+
+        match result {
             Ok(()) => log::warn!("no PIDs left to poll, restarting in {SESSION_RESTART_DELAY:?}"),
             Err(error) => {
                 log::error!("session ended: {error}, restarting in {SESSION_RESTART_DELAY:?}")
@@ -41,4 +52,11 @@ fn main() -> anyhow::Result<()> {
         }
         std::thread::sleep(SESSION_RESTART_DELAY);
     }
+}
+
+fn handle_event(event: SessionEvent, readings_notifier: &mut ReadingsNotifier) {
+    if let SessionEvent::Report(report) = &event {
+        readings_notifier.notify(&report.readings);
+    }
+    log_event(event);
 }
