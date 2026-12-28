@@ -1,4 +1,4 @@
-use crate::pid::Reading;
+use crate::pid::{Pid, Reading};
 
 const FORMAT_VERSION: u8 = 1;
 
@@ -8,21 +8,33 @@ pub fn encode_readings(sequence: u16, readings: &[Reading]) -> Vec<u8> {
     encoded.extend(sequence.to_le_bytes());
 
     for reading in readings {
-        let (id, value): (u8, f32) = id_and_value(reading);
-        encoded.push(id);
+        let (pid, value): (Pid, f32) = pid_and_value(reading);
+        encoded.push(value_id(pid));
         encoded.extend(value.to_le_bytes());
     }
 
     encoded
 }
 
-fn id_and_value(reading: &Reading) -> (u8, f32) {
+fn value_id(pid: Pid) -> u8 {
+    match pid {
+        Pid::EngineSpeed => 0x01,
+        Pid::VehicleSpeed => 0x02,
+        Pid::EngineCoolantTemperature => 0x03,
+        Pid::ThrottlePosition => 0x04,
+        Pid::FuelTankLevel => 0x05,
+    }
+}
+
+fn pid_and_value(reading: &Reading) -> (Pid, f32) {
     match reading {
-        Reading::EngineSpeed(value) => (0x01, *value),
-        Reading::VehicleSpeed(value) => (0x02, f32::from(*value)),
-        Reading::EngineCoolantTemperature(value) => (0x03, f32::from(*value)),
-        Reading::ThrottlePosition(value) => (0x04, *value),
-        Reading::FuelTankLevel(value) => (0x05, *value),
+        Reading::EngineSpeed(value) => (Pid::EngineSpeed, *value),
+        Reading::VehicleSpeed(value) => (Pid::VehicleSpeed, f32::from(*value)),
+        Reading::EngineCoolantTemperature(value) => {
+            (Pid::EngineCoolantTemperature, f32::from(*value))
+        }
+        Reading::ThrottlePosition(value) => (Pid::ThrottlePosition, *value),
+        Reading::FuelTankLevel(value) => (Pid::FuelTankLevel, *value),
     }
 }
 
