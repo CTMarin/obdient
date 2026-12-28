@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use esp32_nimble::{
-    BLEAdvertisementData, BLEAdvertising, BLECharacteristic, BLEDevice, BLEServer, BLEService,
-    NimbleProperties,
+    BLEAdvertisementData, BLEAdvertising, BLECharacteristic, BLEConnDesc, BLEDevice, BLEServer,
+    BLEService, NimbleProperties, NimbleSub,
     utilities::{BleUuid, mutex::Mutex},
     uuid128,
 };
@@ -49,18 +49,18 @@ impl BleServer {
         readings
             .lock()
             .on_subscribe(|_characteristic, desc, subscription| {
-                log::info!(
-                    "subscribe: conn_handle={} flags={:?} mtu={}",
-                    desc.conn_handle(),
-                    subscription,
-                    desc.mtu()
-                );
+                log_subscription("readings", desc, subscription);
                 if !subscription.is_empty() && desc.mtu() < MIN_MTU {
                     log::warn!(
                         "MTU {} is below {MIN_MTU}, readings may arrive cut",
                         desc.mtu()
                     );
                 }
+            });
+        status
+            .lock()
+            .on_subscribe(|_characteristic, desc, subscription| {
+                log_subscription("status", desc, subscription);
             });
 
         server.on_connect(|_server, desc| {
@@ -119,4 +119,12 @@ impl BleServer {
             .set_value(&encode_status(status))
             .notify();
     }
+}
+
+fn log_subscription(characteristic_name: &str, desc: &BLEConnDesc, subscription: NimbleSub) {
+    log::info!(
+        "subscribe: characteristic={characteristic_name} conn_handle={} flags={subscription:?} mtu={}",
+        desc.conn_handle(),
+        desc.mtu()
+    );
 }
