@@ -2,35 +2,54 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>obdient</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="style.css">
+    <script type="module" src="main.js"></script>
   </head>
   <body>
-    <script type="module">
-      import init, {
-        decode_readings,
-        decode_status,
-        DeviceState,
-        MetricKind,
-      } from "./pkg/obdient_web.js";
-      await init();
+    <main>
+      <header>
+        <h1>obdient</h1>
+        <p id="state" role="status">Loading</p>
+      </header>
 
-      const example = new Uint8Array([
-        0x01, 0x07, 0x00,
-        0x01, 0x00, 0xf8, 0xa2, 0x44,
-        0x03, 0x00, 0x00, 0x20, 0xc2,
-      ]);
+      <section class="metrics">
+        <article data-metric="EngineSpeed" data-digits="0" class="main">
+          <h2>Engine speed</h2>
+          <p><span class="value">–</span> rpm</p>
+          <p class="note"></p>
+        </article>
+        <article data-metric="VehicleSpeed" data-digits="0" class="main">
+          <h2>Vehicle speed</h2>
+          <p><span class="value">–</span> km/h</p>
+          <p class="note"></p>
+        </article>
+        <article data-metric="CoolantTemperature" data-digits="0">
+          <h2>Coolant</h2>
+          <p><span class="value">–</span> °C</p>
+          <p class="note"></p>
+        </article>
+        <article data-metric="ThrottlePosition" data-digits="1">
+          <h2>Throttle</h2>
+          <p><span class="value">–</span> %</p>
+          <p class="note"></p>
+        </article>
+        <article data-metric="FuelTankLevel" data-digits="1">
+          <h2>Fuel</h2>
+          <p><span class="value">–</span> %</p>
+          <p class="note"></p>
+        </article>
+      </section>
 
-      const readings = decode_readings(example);
-      console.log(readings.sequence);
-      for (const { kind, value } of readings.values) {
-        console.log(MetricKind[kind], value);
-      }
+      <p id="error" role="alert"></p>
 
-      const status = decode_status(
-        new Uint8Array([0x01, 0x04, 0x04, 0x01, 0x02, 0x03, 0x04]),
-      );
-      console.log(DeviceState[status.state]);
-      console.log(status.offered_metrics.map((kind) => MetricKind[kind]));
-    </script>
+      <footer>
+        <p><strong>Simulated data.</strong> Not connected to a real device.</p>
+        <button id="connect" disabled>Start simulation</button>
+        <label>Situation <select id="scenario"></select></label>
+      </footer>
+    </main>
   </body>
 </html>
