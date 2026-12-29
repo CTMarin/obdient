@@ -6,7 +6,12 @@
   </head>
   <body>
     <script type="module">
-      import init, { decode_readings, MetricKind } from "./pkg/obdient_web.js";
+      import init, {
+        decode_readings,
+        decode_status,
+        DeviceState,
+        MetricKind,
+      } from "./pkg/obdient_web.js";
       await init();
 
       const example = new Uint8Array([
@@ -20,6 +25,12 @@
       for (const { kind, value } of readings.values) {
         console.log(MetricKind[kind], value);
       }
+
+      const status = decode_status(
+        new Uint8Array([0x01, 0x04, 0x04, 0x01, 0x02, 0x03, 0x04]),
+      );
+      console.log(DeviceState[status.state]);
+      console.log(status.offered_metrics.map((kind) => MetricKind[kind]));
     </script>
   </body>
 </html>

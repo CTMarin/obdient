@@ -1,4 +1,4 @@
-use obdient::{pid::Pid, wire_format};
+use obdient::{pid::Pid, status, wire_format};
 use wasm_bindgen::{JsError, prelude::wasm_bindgen};
 
 #[wasm_bindgen]
@@ -52,5 +52,46 @@ pub fn decode_readings(bytes: &[u8]) -> Result<Readings, JsError> {
     Ok(Readings {
         sequence: message.sequence,
         values,
+    })
+}
+
+#[wasm_bindgen]
+#[derive(Clone, Copy)]
+pub enum DeviceState {
+    Connecting,
+    AdapterUnavailable,
+    VehicleUnavailable,
+    Connected,
+}
+
+impl From<status::DeviceState> for DeviceState {
+    fn from(state: status::DeviceState) -> Self {
+        match state {
+            status::DeviceState::Connecting => DeviceState::Connecting,
+            status::DeviceState::AdapterUnavailable => DeviceState::AdapterUnavailable,
+            status::DeviceState::VehicleUnavailable => DeviceState::VehicleUnavailable,
+            status::DeviceState::Connected => DeviceState::Connected,
+        }
+    }
+}
+
+#[wasm_bindgen(getter_with_clone)]
+pub struct Status {
+    /// `undefined` in JavaScript for an unknown state.
+    pub state: Option<DeviceState>,
+    pub offered_metrics: Vec<MetricKind>,
+}
+
+#[wasm_bindgen]
+pub fn decode_status(bytes: &[u8]) -> Result<Status, JsError> {
+    let message = wire_format::decode_status(bytes)?;
+
+    Ok(Status {
+        state: message.state.map(DeviceState::from),
+        offered_metrics: message
+            .offered_pids
+            .into_iter()
+            .map(MetricKind::from)
+            .collect(),
     })
 }
