@@ -2,7 +2,7 @@
 
 Back to the [README](../README.md).
 
-`web/` is a page that shows the readings and the state of the device in a browser. For now the data comes from a simulator in the page. It has no Bluetooth yet.
+`web/` is a page that shows the readings and the state of the device in a browser. The data comes from the board over BLE, with Web Bluetooth, or from a simulator in the page.
 
 It is plain HTML and JavaScript, without Node or a bundler. The messages are decoded by `obdient` itself, compiled to WebAssembly, so the format has one implementation for the firmware and the page.
 
@@ -11,6 +11,7 @@ It is plain HTML and JavaScript, without Node or a bundler. The messages are dec
 | `web/index.html`, `web/style.css` | The page |
 | `web/main.js`    | Decodes the messages and updates the page |
 | `web/dashboard.js` | Decides what to show: which values are live, old or not available |
+| `web/bluetooth.js` | Connects to the board and receives its messages |
 | `web/simulator.js` | A fake device that sends the bytes of the [wire format](wire-format.md) |
 | `web/wasm/`      | The `obdient-web` crate: exports the decoders of `obdient::wire_format` to JavaScript |
 | `web/pkg/`       | The generated module. Not in git |
@@ -41,11 +42,11 @@ cd ..
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Open `http://localhost:8000`. Opening the file directly doesn't work, because browsers don't load modules from `file://`.
+Open `http://localhost:8000`. Opening the file directly doesn't work, because browsers don't load modules from `file://`. If the page fails after a change, reload it without the cache (`Cmd+Shift+R` on macOS): the browser can mix old and new files.
 
 ## What it shows
 
-Press **Start simulation**, and use **Situation** to see what the device can report: a value the vehicle doesn't offer, a reading that fails, messages that stop, or no adapter or vehicle.
+Press **Connect to the board**, or **Start simulation** if you don't have one. With the simulator, **Simulated situation** shows what the device can report: a value the vehicle doesn't offer, a reading that fails, messages that stop, or no adapter or vehicle.
 
 - **Old reading:** the last value stays on the page, but it isn't live. It wasn't in the last message, no message has arrived for 3 seconds, or the vehicle, the adapter or the connection is gone.
 - **Not available:** the vehicle doesn't offer the value.
@@ -57,6 +58,18 @@ The tests of these rules need Node, but no packages:
 cd web
 node --test dashboard.test.js
 ```
+
+## Connecting to the board
+
+Web Bluetooth works in Chrome and Chromium on a computer, and in Chrome on Android. It doesn't work in Firefox or Safari, or in any browser on the iPhone. The page has to be on `localhost` or HTTPS; `http://` with the IP of the computer isn't enough. Without Web Bluetooth, only the simulator is available.
+
+The browser opens a chooser with the devices that advertise the service of the [firmware](firmware.md#ble). After you choose the board, `bluetooth.js`:
+
+1. Subscribes to the status and then reads it, so a change in between isn't lost.
+2. Subscribes to the readings.
+3. Reads the firmware version from the Device Information service.
+
+When the board goes away, the page shows it as disconnected and keeps the last values as old. It doesn't reconnect on its own: press the button again.
 
 ## The JavaScript API
 
