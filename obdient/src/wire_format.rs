@@ -6,6 +6,50 @@ use crate::{
 const READINGS_VERSION: u8 = 1;
 const STATUS_VERSION: u8 = 1;
 
+/// A decoded Readings message.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReadingsMessage {
+    pub sequence: u16,
+    pub values: Vec<(Pid, f32)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum DecodeError {
+    #[error("unsupported message version: {0}")]
+    UnsupportedVersion(u8),
+    #[error("malformed message: {0} bytes")]
+    MalformedLength(usize),
+}
+
+/// Decodes a Readings message, format version 1. Skips the values with an unknown ID.
+pub fn decode_readings(bytes: &[u8]) -> Result<ReadingsMessage, DecodeError> {
+    let message_length: usize = bytes.len();
+
+    let [version, rest @ ..] = bytes else {
+        return Err(DecodeError::MalformedLength(message_length));
+    };
+    if *version != READINGS_VERSION {
+        return Err(DecodeError::UnsupportedVersion(*version));
+    }
+    let [sequence_low, sequence_high, data @ ..] = rest else {
+        return Err(DecodeError::MalformedLength(message_length));
+    };
+    let sequence: u16 = u16::from_le_bytes([*sequence_low, *sequence_high]);
+
+    let mut values: Vec<(Pid, f32)> = vec![];
+    let (records, remainder) = data.as_chunks::<5>();
+    if !remainder.is_empty() {
+        return Err(DecodeError::MalformedLength(message_length));
+    }
+    for [value_id, a, b, c, d] in records {
+        if let Some(pid) = pid_from_value_id(*value_id) {
+            values.push((pid, f32::from_le_bytes([*a, *b, *c, *d])))
+        }
+    }
+
+    Ok(ReadingsMessage { sequence, values })
+}
+
 /// Encodes the readings of one polling cycle as a Readings message, format version 1.
 pub fn encode_readings(sequence: u16, readings: &[Reading]) -> Vec<u8> {
     let mut encoded: Vec<u8> = vec![READINGS_VERSION];
@@ -49,6 +93,17 @@ fn value_id(pid: Pid) -> u8 {
         Pid::EngineCoolantTemperature => 0x03,
         Pid::ThrottlePosition => 0x04,
         Pid::FuelTankLevel => 0x05,
+    }
+}
+
+fn pid_from_value_id(value_id: u8) -> Option<Pid> {
+    match value_id {
+        0x01 => Some(Pid::EngineSpeed),
+        0x02 => Some(Pid::VehicleSpeed),
+        0x03 => Some(Pid::EngineCoolantTemperature),
+        0x04 => Some(Pid::ThrottlePosition),
+        0x05 => Some(Pid::FuelTankLevel),
+        _ => None,
     }
 }
 
@@ -142,6 +197,118 @@ mod tests {
         let actual: Vec<u8> = encode_readings(u16::MAX, &[]);
 
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn given_documented_example_when_decode_readings_then_returns_its_values() {
+        let bytes: [u8; 13] = [
+            0x01, // version
+            0x07, 0x00, // sequence
+            0x01, 0x00, 0xF8, 0xA2, 0x44, // engine speed
+            0x03, 0x00, 0x00, 0x20, 0xC2, // coolant temperature
+        ];
+
+        let expected: Result<ReadingsMessage, DecodeError> = Ok(ReadingsMessage {
+            sequence: 7,
+            values: vec![
+                (Pid::EngineSpeed, 1303.75),
+                (Pid::EngineCoolantTemperature, -40.0),
+            ],
+        });
+        let actual: Result<ReadingsMessage, DecodeError> = decode_readings(&bytes);
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn given_every_reading_encoded_when_decode_readings_then_returns_the_same_values() {
+        let encoded: Vec<u8> = encode_readings(
+            0x1234,
+            &[
+                Reading::EngineSpeed(740.0),
+                Reading::VehicleSpeed(255),
+                Reading::EngineCoolantTemperature(215),
+                Reading::ThrottlePosition(50.196_08),
+                Reading::FuelTankLevel(100.0),
+            ],
+        );
+
+        let expected: Result<ReadingsMessage, DecodeError> = Ok(ReadingsMessage {
+            sequence: 0x1234,
+            values: vec![
+                (Pid::EngineSpeed, 740.0),
+                (Pid::VehicleSpeed, 255.0),
+                (Pid::EngineCoolantTemperature, 215.0),
+                (Pid::ThrottlePosition, 50.196_08),
+                (Pid::FuelTankLevel, 100.0),
+            ],
+        });
+        let actual: Result<ReadingsMessage, DecodeError> = decode_readings(&encoded);
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn given_only_the_header_when_decode_readings_then_returns_no_values() {
+        let expected: Result<ReadingsMessage, DecodeError> = Ok(ReadingsMessage {
+            sequence: u16::MAX,
+            values: vec![],
+        });
+        let actual: Result<ReadingsMessage, DecodeError> = decode_readings(&[0x01, 0xFF, 0xFF]);
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn given_unknown_value_ids_when_decode_readings_then_skips_only_those_records() {
+        let bytes: [u8; 18] = [
+            0x01, // version
+            0x00, 0x00, // sequence
+            0x00, 0x00, 0x00, 0x80, 0x3F, // unused ID
+            0x06, 0x00, 0x00, 0x80, 0x3F, // ID of a newer firmware
+            0x02, 0x00, 0x00, 0x48, 0x42, // vehicle speed
+        ];
+
+        let expected: Result<ReadingsMessage, DecodeError> = Ok(ReadingsMessage {
+            sequence: 0,
+            values: vec![(Pid::VehicleSpeed, 50.0)],
+        });
+        let actual: Result<ReadingsMessage, DecodeError> = decode_readings(&bytes);
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn given_every_truncated_length_when_decode_readings_then_fails_unless_records_are_whole() {
+        let encoded: Vec<u8> =
+            encode_readings(0, &[Reading::EngineSpeed(740.0), Reading::VehicleSpeed(50)]);
+
+        for length in 0..=encoded.len() {
+            let is_whole: bool = matches!(length, 3 | 8 | 13);
+
+            let expected: Option<DecodeError> =
+                (!is_whole).then_some(DecodeError::MalformedLength(length));
+            let actual: Option<DecodeError> = decode_readings(&encoded[..length]).err();
+
+            assert_eq!(actual, expected, "{length} bytes");
+        }
+    }
+
+    #[test]
+    fn given_unknown_version_when_decode_readings_then_rejects_it_whatever_the_length() {
+        let cases: [(&[u8], u8); 3] = [
+            (&[0x00, 0x00, 0x00], 0),
+            (&[0x02], 2),
+            (&[0x02, 0x00, 0x00, 0x01], 2),
+        ];
+
+        for (bytes, version) in cases {
+            let expected: Result<ReadingsMessage, DecodeError> =
+                Err(DecodeError::UnsupportedVersion(version));
+            let actual: Result<ReadingsMessage, DecodeError> = decode_readings(bytes);
+
+            assert_eq!(actual, expected, "{bytes:02X?}");
+        }
     }
 
     #[test]

@@ -27,7 +27,7 @@ At startup the driver reads which PIDs the vehicle supports and only polls those
 
 ## Quick start
 
-You need Rust 1.85 or newer (the crate uses edition 2024). The easiest way to try it is the emulator, which speaks the same protocol as a real adapter:
+You need Rust 1.88 or newer. The easiest way to try it is the emulator, which speaks the same protocol as a real adapter:
 
 ```sh
 uv tool install ELM327-emulator    # or: pip install ELM327-emulator
