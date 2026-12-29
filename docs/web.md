@@ -2,13 +2,16 @@
 
 Back to the [README](../README.md).
 
-`web/` is a page that will show the live readings in a browser. For now it decodes the two example messages of the [wire format](wire-format.md) and writes them to the browser console. It has no Bluetooth yet.
+`web/` is a page that shows the readings and the state of the device in a browser. For now the data comes from a simulator in the page. It has no Bluetooth yet.
 
 It is plain HTML and JavaScript, without Node or a bundler. The messages are decoded by `obdient` itself, compiled to WebAssembly, so the format has one implementation for the firmware and the page.
 
 | Path             | What it is |
 |------------------|------------|
-| `web/index.html` | The page |
+| `web/index.html`, `web/style.css` | The page |
+| `web/main.js`    | Decodes the messages and updates the page |
+| `web/dashboard.js` | Decides what to show: which values are live, old or not available |
+| `web/simulator.js` | A fake device that sends the bytes of the [wire format](wire-format.md) |
 | `web/wasm/`      | The `obdient-web` crate: exports the decoders of `obdient::wire_format` to JavaScript |
 | `web/pkg/`       | The generated module. Not in git |
 
@@ -39,6 +42,21 @@ python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
 Open `http://localhost:8000`. Opening the file directly doesn't work, because browsers don't load modules from `file://`.
+
+## What it shows
+
+Press **Start simulation**, and use **Situation** to see what the device can report: a value the vehicle doesn't offer, a reading that fails, messages that stop, or no adapter or vehicle.
+
+- **Old reading:** the last value stays on the page, but it isn't live. It wasn't in the last message, no message has arrived for 3 seconds, or the vehicle, the adapter or the connection is gone.
+- **Not available:** the vehicle doesn't offer the value.
+- **Waiting:** no reading has arrived yet.
+
+The tests of these rules need Node, but no packages:
+
+```sh
+cd web
+node --test dashboard.test.js
+```
 
 ## The JavaScript API
 
