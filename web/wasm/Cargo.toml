@@ -1,0 +1,11 @@
+[package]
+name = "obdient-web"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+obdient = { version = "0.1.0", path = "../../obdient", default-features = false }
+wasm-bindgen = "0.2.131"
+
+[lib]
+crate-type = ["cdylib"]

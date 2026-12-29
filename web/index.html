@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>obdient</title>
+  </head>
+  <body>
+    <script type="module">
+      import init, { readings_sequence } from "./pkg/obdient_web.js";
+
+      await init();
+
+      const example = new Uint8Array([
+        0x01, 0x07, 0x00,
+        0x01, 0x00, 0xf8, 0xa2, 0x44,
+        0x03, 0x00, 0x00, 0x20, 0xc2,
+      ]);
+
+      console.log(readings_sequence(example));
+      try {
+        readings_sequence(example.slice(0, 2));
+      } catch (error) {
+        console.log(error.message);
+      }
+      console.log(readings_sequence(example));
+    </script>
+  </body>
+</html>
