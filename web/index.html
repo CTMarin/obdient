@@ -6,8 +6,7 @@
   </head>
   <body>
     <script type="module">
-      import init, { readings_sequence } from "./pkg/obdient_web.js";
-
+      import init, { decode_readings, MetricKind } from "./pkg/obdient_web.js";
       await init();
 
       const example = new Uint8Array([
@@ -16,13 +15,11 @@
         0x03, 0x00, 0x00, 0x20, 0xc2,
       ]);
 
-      console.log(readings_sequence(example));
-      try {
-        readings_sequence(example.slice(0, 2));
-      } catch (error) {
-        console.log(error.message);
+      const readings = decode_readings(example);
+      console.log(readings.sequence);
+      for (const { kind, value } of readings.values) {
+        console.log(MetricKind[kind], value);
       }
-      console.log(readings_sequence(example));
     </script>
   </body>
 </html>
