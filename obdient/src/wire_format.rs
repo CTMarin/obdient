@@ -13,6 +13,14 @@ pub struct ReadingsMessage {
     pub values: Vec<(Pid, f32)>,
 }
 
+/// A decoded Status message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusMessage {
+    /// `None` for an unknown state.
+    pub state: Option<DeviceState>,
+    pub offered_pids: Vec<Pid>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum DecodeError {
     #[error("unsupported message version: {0}")]
@@ -64,6 +72,33 @@ pub fn encode_readings(sequence: u16, readings: &[Reading]) -> Vec<u8> {
     encoded
 }
 
+/// Decodes a Status message, format version 1. Skips the unknown value IDs.
+pub fn decode_status(bytes: &[u8]) -> Result<StatusMessage, DecodeError> {
+    let message_length: usize = bytes.len();
+
+    let [version, rest @ ..] = bytes else {
+        return Err(DecodeError::MalformedLength(message_length));
+    };
+    if *version != STATUS_VERSION {
+        return Err(DecodeError::UnsupportedVersion(*version));
+    }
+    let [state, data_length, data @ ..] = rest else {
+        return Err(DecodeError::MalformedLength(message_length));
+    };
+
+    let value_ids: &[u8] = data
+        .get(..usize::from(*data_length))
+        .ok_or(DecodeError::MalformedLength(message_length))?;
+
+    Ok(StatusMessage {
+        state: state_from_code(*state),
+        offered_pids: value_ids
+            .iter()
+            .filter_map(|value_id| pid_from_value_id(*value_id))
+            .collect(),
+    })
+}
+
 /// Encodes the device status as a Status message, format version 1.
 pub fn encode_status(status: &DeviceStatus) -> Vec<u8> {
     let mut encoded: Vec<u8> = vec![STATUS_VERSION];
@@ -83,6 +118,16 @@ fn state_code(state: DeviceState) -> u8 {
         DeviceState::AdapterUnavailable => 0x02,
         DeviceState::VehicleUnavailable => 0x03,
         DeviceState::Connected => 0x04,
+    }
+}
+
+fn state_from_code(code: u8) -> Option<DeviceState> {
+    match code {
+        0x01 => Some(DeviceState::Connecting),
+        0x02 => Some(DeviceState::AdapterUnavailable),
+        0x03 => Some(DeviceState::VehicleUnavailable),
+        0x04 => Some(DeviceState::Connected),
+        _ => None,
     }
 }
 
@@ -367,5 +412,125 @@ mod tests {
         let actual: Vec<u8> = encode_status(&status);
 
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn given_documented_example_when_decode_status_then_returns_its_state_and_values() {
+        let bytes: [u8; 7] = [
+            0x01, // version
+            0x04, // connected
+            0x04, // number of value IDs
+            0x01, 0x02, 0x03, 0x04, // value IDs
+        ];
+
+        let expected: Result<StatusMessage, DecodeError> = Ok(StatusMessage {
+            state: Some(DeviceState::Connected),
+            offered_pids: vec![
+                Pid::EngineSpeed,
+                Pid::VehicleSpeed,
+                Pid::EngineCoolantTemperature,
+                Pid::ThrottlePosition,
+            ],
+        });
+        let actual: Result<StatusMessage, DecodeError> = decode_status(&bytes);
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn given_each_state_encoded_when_decode_status_then_returns_the_same_state() {
+        let cases: [(DeviceStatus, DeviceState); 4] = [
+            (DeviceStatus::default(), DeviceState::Connecting),
+            (
+                status_after(SessionEvent::ConnectionLost(
+                    &ObdError::AdapterNotResponding,
+                )),
+                DeviceState::AdapterUnavailable,
+            ),
+            (
+                status_after(SessionEvent::WaitingForVehicle(&ObdError::NoData)),
+                DeviceState::VehicleUnavailable,
+            ),
+            (connected_with(&[]), DeviceState::Connected),
+        ];
+
+        for (status, state) in cases {
+            let expected: Result<StatusMessage, DecodeError> = Ok(StatusMessage {
+                state: Some(state),
+                offered_pids: vec![],
+            });
+            let actual: Result<StatusMessage, DecodeError> = decode_status(&encode_status(&status));
+
+            assert_eq!(actual, expected, "{status:?}");
+        }
+    }
+
+    #[test]
+    fn given_unknown_state_when_decode_status_then_has_no_state_and_keeps_the_values() {
+        for state_code in [0x00, 0x05] {
+            let expected: Result<StatusMessage, DecodeError> = Ok(StatusMessage {
+                state: None,
+                offered_pids: vec![Pid::FuelTankLevel],
+            });
+            let actual: Result<StatusMessage, DecodeError> =
+                decode_status(&[0x01, state_code, 0x01, 0x05]);
+
+            assert_eq!(actual, expected, "state {state_code}");
+        }
+    }
+
+    #[test]
+    fn given_unknown_value_id_when_decode_status_then_skips_only_that_one() {
+        let expected: Result<StatusMessage, DecodeError> = Ok(StatusMessage {
+            state: Some(DeviceState::Connected),
+            offered_pids: vec![Pid::EngineSpeed, Pid::VehicleSpeed],
+        });
+        let actual: Result<StatusMessage, DecodeError> =
+            decode_status(&[0x01, 0x04, 0x03, 0x01, 0x06, 0x02]);
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn given_bytes_after_the_list_when_decode_status_then_ignores_them() {
+        let expected: Result<StatusMessage, DecodeError> = Ok(StatusMessage {
+            state: Some(DeviceState::Connected),
+            offered_pids: vec![Pid::EngineSpeed],
+        });
+        let actual: Result<StatusMessage, DecodeError> =
+            decode_status(&[0x01, 0x04, 0x01, 0x01, 0x02, 0x03]);
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn given_every_truncated_length_when_decode_status_then_fails() {
+        let encoded: Vec<u8> =
+            encode_status(&connected_with(&[Pid::EngineSpeed, Pid::VehicleSpeed]));
+
+        for length in 0..encoded.len() {
+            let expected: Result<StatusMessage, DecodeError> =
+                Err(DecodeError::MalformedLength(length));
+            let actual: Result<StatusMessage, DecodeError> = decode_status(&encoded[..length]);
+
+            assert_eq!(actual, expected, "{length} bytes");
+        }
+    }
+
+    #[test]
+    fn given_unknown_version_when_decode_status_then_rejects_it_whatever_the_length() {
+        let cases: [(&[u8], u8); 3] = [
+            (&[0x00, 0x04, 0x00], 0),
+            (&[0x02], 2),
+            (&[0x02, 0x04, 0x01], 2),
+        ];
+
+        for (bytes, version) in cases {
+            let expected: Result<StatusMessage, DecodeError> =
+                Err(DecodeError::UnsupportedVersion(version));
+            let actual: Result<StatusMessage, DecodeError> = decode_status(bytes);
+
+            assert_eq!(actual, expected, "{bytes:02X?}");
+        }
     }
 }
