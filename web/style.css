@@ -87,6 +87,10 @@ article:not([data-condition="live"]) .value {
   color: var(--warning);
 }
 
+#origin {
+  flex-basis: 100%;
+}
+
 button,
 select {
   padding: 0.5rem 0.75rem;
