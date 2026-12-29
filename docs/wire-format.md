@@ -78,6 +78,8 @@ Connected to a vehicle that offers everything but the fuel tank level:
 
 ## Reading them in a client
 
+A client in Rust, or one that can load WebAssembly, can use `decode_readings` and `decode_status` instead of writing its own decoder. The [web page](web.md) does that.
+
 ### Readings
 
 1. Check the version. Reject the message if it isn't one you know.

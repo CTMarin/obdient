@@ -11,6 +11,7 @@ Early, but it works end to end:
 - **Emulator:** polls [ELM327-emulator](https://github.com/Ircama/ELM327-emulator) over TCP.
 - **Real car:** reads live data from a 2012 Volkswagen (diesel) through a USB ELM327 adapter and the serial transport. See [real hardware](docs/real-hardware.md).
 - **ESP32-S3:** the same driver runs on the board. It polls the emulator over UART through a USB-UART adapter, and the Volkswagen through that same adapter, bridged on the laptop to the USB ELM327. It sends the live readings and the connection status to a phone over BLE. A Wi-Fi example polls the emulator over TCP. See [firmware](docs/firmware.md).
+- **Browser:** a test page decodes example messages with the same Rust code, compiled to WebAssembly. It doesn't connect to the board yet. See [web page](docs/web.md).
 - **Not yet:** a UART ELM327 wired straight to the board, a second car, and a phone app: for now a generic BLE app shows the raw bytes.
 
 ## What it reads
@@ -93,7 +94,7 @@ transport   moves bytes (TCP or serial)
 - **Transport** is a trait (`read`, `write_all`, `reconnect`), so TCP, serial and the firmware's UART plug in without touching the protocol code.
 - **The library never prints.** `session::run` reports what happens as events, and the CLI and the firmware each decide how to show them.
 - **Errors have a kind** (transient, PID unavailable, vehicle unavailable, connection lost), and the poller acts on it: retry with backoff, skip the PID, wait for the vehicle or reconnect.
-- **Data for other devices.** `status.rs` and `wire_format.rs` sit beside these layers. The first tracks whether the adapter and the vehicle answer, and the second encodes that and the readings as compact binary messages for a client, such as a phone app.
+- **Data for other devices.** `status.rs` and `wire_format.rs` sit beside these layers. The first tracks whether the adapter and the vehicle answer, and the second encodes and decodes that and the readings as compact binary messages for a client, such as a phone app.
 - **Framing and resync.** It reads until the `>` prompt, with a deadline, and drains a late answer before the next command so it isn't taken as the answer to the new one.
 
 Details and the reasoning behind each decision: [docs/design.md](docs/design.md). The bytes sent to clients: [docs/wire-format.md](docs/wire-format.md).
@@ -126,6 +127,8 @@ The unit tests use a mock transport, so they need no hardware. The serial tests 
 - [x] Stream live readings to a phone over BLE
 - [x] Tell the phone whether the adapter and the vehicle answer, and which values the vehicle offers
 - [x] Keep polling when the phone disconnects, and let it connect again
+- [x] Decode the messages in a browser with the Rust code compiled to WebAssembly
+- [ ] Show the live readings on a web page over Web Bluetooth
 
 ## License
 

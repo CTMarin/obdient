@@ -1,0 +1,57 @@
+# Web page
+
+Back to the [README](../README.md).
+
+`web/` is a page that will show the live readings in a browser. For now it decodes the two example messages of the [wire format](wire-format.md) and writes them to the browser console. It has no Bluetooth yet.
+
+It is plain HTML and JavaScript, without Node or a bundler. The messages are decoded by `obdient` itself, compiled to WebAssembly, so the format has one implementation for the firmware and the page.
+
+| Path             | What it is |
+|------------------|------------|
+| `web/index.html` | The page |
+| `web/wasm/`      | The `obdient-web` crate: exports the decoders of `obdient::wire_format` to JavaScript |
+| `web/pkg/`       | The generated module. Not in git |
+
+## Setup
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.131 --locked
+```
+
+The version of `wasm-bindgen-cli` has to be the same as the one of `wasm-bindgen` in `web/wasm/Cargo.lock`. When the crate is updated, install the matching CLI.
+
+## Build and run
+
+```sh
+cd web/wasm
+cargo build --target wasm32-unknown-unknown
+wasm-bindgen --target web --out-dir ../pkg target/wasm32-unknown-unknown/debug/obdient_web.wasm
+```
+
+`cargo build` compiles the Rust code, and `wasm-bindgen` writes the JavaScript module that loads it. Run both after every change in Rust, or the page keeps the old code.
+
+Then serve `web/`:
+
+```sh
+cd ..
+python3 -m http.server 8000 --bind 127.0.0.1
+```
+
+Open `http://localhost:8000`. Opening the file directly doesn't work, because browsers don't load modules from `file://`.
+
+## The JavaScript API
+
+```js
+import init, { decode_readings, decode_status, DeviceState, MetricKind } from "./pkg/obdient_web.js";
+
+await init();
+```
+
+- **`decode_readings(bytes)`** takes a `Uint8Array` and returns `sequence` and `values`, a list of `kind` and `value`.
+- **`decode_status(bytes)`** returns `state` and `offered_metrics`. `state` is `undefined` if this version doesn't know it.
+- Both throw an `Error` if the message is malformed or has an unknown version. The module keeps working after that.
+- `kind` and `state` are numbers. `MetricKind[kind]` and `DeviceState[state]` give their names.
+- Each access to `values` or `offered_metrics` copies the list, so read it once and keep it.
+
+The crate has its own types instead of exporting those of `obdient`, so the driver knows nothing about JavaScript. A new `Pid` or `DeviceState` in `obdient` doesn't compile here until it gets a name for the page.
