@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>obdient</title>
+    <link rel="stylesheet" href="style.css">
+    <script type="module" src="main.js"></script>
+  </head>
+  <body>
+    <h1>obdient</h1>
+    <button id="connect">Connect</button>
+    <p id="error" role="alert"></p>
+    <dl>
+      <dt>State</dt><dd id="state">–</dd>
+      <dt>Received messages</dt><dd id="received">0</dd>
+      <dt>Lost messages</dt><dd id="lost">0</dd>
+    </dl>
+    <h2>Last readings</h2>
+    <dl id="readings"></dl>
+  </body>
+</html>

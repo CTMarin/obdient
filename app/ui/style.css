@@ -1,0 +1,25 @@
+:root {
+  color-scheme: light dark;
+  font: 1rem/1.4 system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+  padding: calc(1rem + env(safe-area-inset-top)) 1rem 1rem;
+}
+
+button {
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.25rem 1rem;
+}
+
+dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
