@@ -1,7 +1,7 @@
 use obdient::wire_format::{DecodeError, decode_readings, decode_status};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicBool};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_blec::{
     Connection, OnDisconnectHandler, get_handler,
@@ -164,7 +164,7 @@ impl View {
         match decode_readings(bytes) {
             Ok(message) => {
                 log::info!("readings: {message:?}");
-                self.update(|snapshot| snapshot.apply_readings(&message));
+                self.update(|snapshot| snapshot.apply_readings(&message, SystemTime::now()));
             }
             Err(error) => log_malformed("readings", error),
         }
@@ -174,7 +174,7 @@ impl View {
         let mut snapshot: MutexGuard<'_, Snapshot> =
             self.snapshot.lock().unwrap_or_else(PoisonError::into_inner);
         change(&mut snapshot);
-        if let Err(error) = self.app.emit("snapshot", &*snapshot) {
+        if let Err(error) = self.app.emit("snapshot", snapshot.view(SystemTime::now())) {
             log::warn!("can't update the page: {error}");
         }
     }

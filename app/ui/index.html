@@ -8,16 +8,51 @@
     <script type="module" src="main.js"></script>
   </head>
   <body>
-    <h1>obdient</h1>
-    <button id="connect">Connect</button>
-    <p id="error" role="alert"></p>
-    <dl>
-      <dt>State</dt><dd id="state">–</dd>
-      <dt>Received messages</dt><dd id="received">0</dd>
-      <dt>Lost messages</dt><dd id="lost">0</dd>
-      <dt>Reconnections</dt><dd id="reconnections">0</dd>
-    </dl>
-    <h2>Last readings</h2>
-    <dl id="readings"></dl>
+    <main>
+      <header>
+        <h1>obdient</h1>
+        <p id="state" role="status">Not connected</p>
+      </header>
+
+      <section class="metrics">
+        <article data-metric="engine_speed" data-digits="0" class="main">
+          <h2>Engine speed</h2>
+          <p><span class="value">–</span> rpm</p>
+          <p class="note"></p>
+        </article>
+        <article data-metric="vehicle_speed" data-digits="0" class="main">
+          <h2>Vehicle speed</h2>
+          <p><span class="value">–</span> km/h</p>
+          <p class="note"></p>
+        </article>
+        <article data-metric="coolant_temperature" data-digits="0">
+          <h2>Coolant</h2>
+          <p><span class="value">–</span> °C</p>
+          <p class="note"></p>
+        </article>
+        <article data-metric="throttle_position" data-digits="1">
+          <h2>Throttle</h2>
+          <p><span class="value">–</span> %</p>
+          <p class="note"></p>
+        </article>
+        <article data-metric="fuel_tank_level" data-digits="1">
+          <h2>Fuel</h2>
+          <p><span class="value">–</span> %</p>
+          <p class="note"></p>
+        </article>
+      </section>
+
+      <p id="error" role="alert"></p>
+      <button id="connect">Connect to the board</button>
+
+      <details>
+        <summary>Diagnostics</summary>
+        <dl>
+          <dt>Received messages</dt><dd id="received">0</dd>
+          <dt>Lost messages</dt><dd id="lost">0</dd>
+          <dt>Reconnections</dt><dd id="reconnections">0</dd>
+        </dl>
+      </details>
+    </main>
   </body>
 </html>

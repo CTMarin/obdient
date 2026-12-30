@@ -1,25 +1,124 @@
+/* `light-dark()` needs iOS 17.5, so the dark colors are in a media query. */
 :root {
   color-scheme: light dark;
-  font: 1rem/1.4 system-ui, sans-serif;
+  --background: #f4f5f6;
+  --panel: #ffffff;
+  --text: #1a1d20;
+  --muted: #5b636b;
+  --warning: #8a4b00;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #14171a;
+    --panel: #1f2429;
+    --text: #eef1f3;
+    --muted: #9aa4ad;
+    --warning: #ffb454;
+  }
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
 }
 
 body {
-  margin: 0;
-  padding: calc(1rem + env(safe-area-inset-top)) 1rem 1rem;
+  background: var(--background);
+  color: var(--text);
+  font: 1rem/1.4 system-ui, sans-serif;
+}
+
+main {
+  display: grid;
+  gap: 1rem;
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: calc(1rem + env(safe-area-inset-top)) calc(1rem + env(safe-area-inset-right))
+    calc(1rem + env(safe-area-inset-bottom)) calc(1rem + env(safe-area-inset-left));
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 1rem;
+}
+
+h1 {
+  font-size: 1.25rem;
+}
+
+h2 {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 0.75rem;
+}
+
+article {
+  grid-column: span 2;
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+  background: var(--panel);
+}
+
+article.main {
+  grid-column: span 3;
+}
+
+.value {
+  font-size: 1.5rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.main .value {
+  font-size: clamp(2.5rem, 12vw, 5rem);
+  line-height: 1.1;
+}
+
+article:not([data-condition="Live"]) .value {
+  color: var(--muted);
+}
+
+.note {
+  min-height: 1.4em;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+[data-condition="Old"] .note,
+#error {
+  color: var(--warning);
+}
+
+#error:empty {
+  display: none;
 }
 
 button {
-  padding: 0.5rem 0.75rem;
+  padding: 0.75rem;
   font: inherit;
+}
+
+details {
+  color: var(--muted);
+  font-size: 0.875rem;
 }
 
 dl {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 0.25rem 1rem;
+  padding-top: 0.5rem;
 }
 
 dd {
-  margin: 0;
   font-variant-numeric: tabular-nums;
 }
