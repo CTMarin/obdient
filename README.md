@@ -12,7 +12,8 @@ Early, but it works end to end:
 - **Real car:** reads live data from a 2012 Volkswagen (diesel) through a USB ELM327 adapter and the serial transport. See [real hardware](docs/real-hardware.md).
 - **ESP32-S3:** the same driver runs on the board. It polls the emulator over UART through a USB-UART adapter, and the Volkswagen through that same adapter, bridged on the laptop to the USB ELM327. It sends the live readings and the connection status to a phone over BLE. A Wi-Fi example polls the emulator over TCP. See [firmware](docs/firmware.md).
 - **Browser:** a page connects to the board with Web Bluetooth and shows the live readings, decoded with the same Rust code compiled to WebAssembly. It also has a simulator. See [web page](docs/web.md).
-- **Not yet:** a UART ELM327 wired straight to the board, a second car, and a phone app: for now a generic BLE app shows the raw bytes.
+- **iPhone and Mac:** a small Tauri app shows the live readings. On the iPhone it keeps receiving them while locked, and connects again when the board comes back. See [app](docs/app.md).
+- **Not yet:** a UART ELM327 wired straight to the board, a second car, and the full phone app.
 
 ## What it reads
 
@@ -130,6 +131,8 @@ The unit tests use a mock transport, so they need no hardware. The serial tests 
 - [x] Decode the messages in a browser with the Rust code compiled to WebAssembly
 - [x] Show the readings and the device state on a web page, with simulated data
 - [x] Show the live readings on a web page over Web Bluetooth
+- [x] Receive the live readings on an iPhone with a small app, also with the phone locked
+- [ ] Full phone app
 
 ## License
 
