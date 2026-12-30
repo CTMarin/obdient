@@ -5,12 +5,13 @@ use obdient::{
 };
 use serde::Serialize;
 
-/// What the page shows. The counters start again with every connection.
+/// What the page shows. The counters continue after a reconnection.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Snapshot {
     state: &'static str,
     received: u32,
     lost: u32,
+    reconnections: u32,
     readings: Vec<NamedReading>,
     #[serde(skip)]
     last_sequence: Option<u16>,
@@ -28,6 +29,7 @@ impl Snapshot {
             state: "Waiting for the status",
             received: 0,
             lost: 0,
+            reconnections: 0,
             readings: vec![],
             last_sequence: None,
         }
@@ -60,8 +62,13 @@ impl Snapshot {
             .collect();
     }
 
+    pub fn reconnect(&mut self) {
+        self.reconnections += 1;
+    }
+
     pub fn disconnect(&mut self) {
         self.state = "Disconnected";
+        self.last_sequence = None;
     }
 }
 
@@ -102,6 +109,34 @@ mod tests {
 
         for (sequences, expected) in cases {
             assert_eq!(counters_after(sequences), expected, "{sequences:?}");
+        }
+    }
+
+    #[test]
+    fn given_a_disconnection_when_apply_readings_then_keeps_the_counters_without_false_losses() {
+        // The board starts again at 0 after losing power, or goes on if only the link was lost.
+        for first_sequence_after in [0, 950] {
+            let mut snapshot: Snapshot = Snapshot::new();
+            for sequence in [900, 902] {
+                snapshot.apply_readings(&ReadingsMessage {
+                    sequence,
+                    values: vec![],
+                });
+            }
+            snapshot.disconnect();
+            snapshot.reconnect();
+            for sequence in [first_sequence_after, first_sequence_after + 2] {
+                snapshot.apply_readings(&ReadingsMessage {
+                    sequence,
+                    values: vec![],
+                });
+            }
+
+            let expected: (u32, u32, u32) = (4, 2, 1);
+            let actual: (u32, u32, u32) =
+                (snapshot.received, snapshot.lost, snapshot.reconnections);
+
+            assert_eq!(actual, expected, "{first_sequence_after}");
         }
     }
 

@@ -1,25 +1,31 @@
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-
 use obdient::wire_format::{DecodeError, decode_readings, decode_status};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicBool};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_blec::{
     Connection, OnDisconnectHandler, get_handler,
     models::{BleDevice, ScanFilter},
 };
-use tokio::sync::mpsc;
+use tauri_plugin_blec::{Handler, Timeouts};
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::sleep;
 use uuid::{Uuid, uuid};
 
 use crate::snapshot::Snapshot;
+
+const RECONNECT_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
+const RETRY_DELAY: Duration = Duration::from_secs(1);
+static KEEPS_CONNECTED: AtomicBool = AtomicBool::new(false);
 
 const SERVICE_UUID: Uuid = uuid!("eea10001-75b0-4912-a0b6-d5c23b017cc6");
 const READINGS_UUID: Uuid = uuid!("eea10002-75b0-4912-a0b6-d5c23b017cc6");
 const STATUS_UUID: Uuid = uuid!("eea10003-75b0-4912-a0b6-d5c23b017cc6");
 const SCAN_TIMEOUT_MS: u64 = 10_000;
 
-/// Finds the device, connects to it and sends its messages to the page until it disconnects.
+/// Finds the device, shows its messages on the page, and connects again whenever the link is lost.
 pub async fn connect(app: AppHandle) -> anyhow::Result<()> {
-    let handler = get_handler()?;
-    if handler.is_connected() {
+    if KEEPS_CONNECTED.load(Ordering::Relaxed) {
         return Ok(());
     }
 
@@ -27,24 +33,60 @@ pub async fn connect(app: AppHandle) -> anyhow::Result<()> {
     log::info!("found: {} {}", device.name, device.address);
 
     let view: View = View::new(app);
+    let disconnected: oneshot::Receiver<()> = open_session(&device.address, &view).await?;
+    let ble_handler: &Handler = get_handler()?;
+    ble_handler.set_timeouts(Timeouts {
+        connect: RECONNECT_TIMEOUT,
+        ..ble_handler.timeouts()
+    });
+    KEEPS_CONNECTED.store(true, Ordering::Relaxed);
+
+    tauri::async_runtime::spawn(keep_connected(device.address, view, disconnected));
+    Ok(())
+}
+
+/// Connects and subscribes. The receiver completes when the connection is lost.
+async fn open_session(address: &str, view: &View) -> anyhow::Result<oneshot::Receiver<()>> {
+    let (sender, disconnected) = oneshot::channel::<()>();
     let disconnected_view: View = view.clone();
-    let connection: Connection = handler
+    let connection: Connection = get_handler()?
         .connect(
-            &device.address,
+            address,
             OnDisconnectHandler::from_sync(move || {
                 log::info!("disconnected");
                 disconnected_view.update(Snapshot::disconnect);
+                let _ = sender.send(());
             }),
             false,
         )
         .await?;
     log::info!("connected: mtu={}", connection.mtu().await?);
-
-    if let Err(error) = receive_messages(&connection, &view).await {
+    if let Err(error) = receive_messages(&connection, view).await {
         connection.disconnect().await?;
         return Err(error);
     }
-    Ok(())
+    Ok(disconnected)
+}
+
+async fn reconnect(address: &str, view: &View) -> oneshot::Receiver<()> {
+    loop {
+        match open_session(address, view).await {
+            Ok(disconnected) => return disconnected,
+            Err(error) => {
+                log::warn!("can't reconnect: {error:#}");
+                sleep(RETRY_DELAY).await;
+            }
+        }
+    }
+}
+
+async fn keep_connected(address: String, view: View, mut disconnected: oneshot::Receiver<()>) {
+    loop {
+        let _ = disconnected.await;
+        disconnected = reconnect(&address, &view).await;
+        view.update(Snapshot::reconnect);
+        log::info!("reconnected");
+    }
 }
 
 async fn find_device() -> anyhow::Result<BleDevice> {

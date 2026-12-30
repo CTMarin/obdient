@@ -8,6 +8,7 @@ await listen("snapshot", ({ payload }) => {
   element("state").textContent = payload.state ?? "Unknown";
   element("received").textContent = payload.received;
   element("lost").textContent = payload.lost;
+  element("reconnections").textContent = payload.reconnections;
   element("readings").replaceChildren(
     ...payload.readings.flatMap(({ name, value }) => {
       const term = document.createElement("dt");
