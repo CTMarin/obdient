@@ -14,6 +14,8 @@ use uuid::{Uuid, uuid};
 
 use crate::snapshot::Snapshot;
 
+const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
+
 const RECONNECT_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 const RETRY_DELAY: Duration = Duration::from_secs(1);
 static KEEPS_CONNECTED: AtomicBool = AtomicBool::new(false);
@@ -41,7 +43,9 @@ pub async fn connect(app: AppHandle) -> anyhow::Result<()> {
     });
     KEEPS_CONNECTED.store(true, Ordering::Relaxed);
 
-    tauri::async_runtime::spawn(keep_connected(device.address, view, disconnected));
+    tauri::async_runtime::spawn(keep_connected(device.address, view.clone(), disconnected));
+    tauri::async_runtime::spawn(keep_refreshing(view));
+
     Ok(())
 }
 
@@ -133,6 +137,14 @@ async fn receive_messages(connection: &Connection, view: &View) -> anyhow::Resul
         })
         .await?;
     Ok(())
+}
+
+/// Without messages nothing else updates the page, and its values have to turn old.
+async fn keep_refreshing(view: View) {
+    loop {
+        sleep(REFRESH_INTERVAL).await;
+        view.update(|_| {});
+    }
 }
 
 /// The snapshot of one connection, sent to the page after every change.
