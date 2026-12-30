@@ -61,7 +61,7 @@ node --test dashboard.test.js
 
 ## Connecting to the board
 
-Web Bluetooth works in Chrome and Chromium on a computer, and in Chrome on Android. It doesn't work in Firefox or Safari, or in any browser on the iPhone. The page has to be on `localhost` or HTTPS; `http://` with the IP of the computer isn't enough. Without Web Bluetooth, only the simulator is available.
+Web Bluetooth works in Chrome and Chromium on a computer, and in Chrome on Android. It doesn't work in Firefox or Safari, and Chrome on the iPhone doesn't have it either. Some iPhone apps, such as Bluefy, add it to their own browser; I haven't tried them. The page has to be on `localhost` or HTTPS; `http://` with the IP of the computer isn't enough. Without Web Bluetooth, only the simulator is available.
 
 The browser opens a chooser with the devices that advertise the service of the [firmware](firmware.md#ble). After you choose the board, `bluetooth.js`:
 
