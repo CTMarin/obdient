@@ -68,7 +68,11 @@ fn given_macos_pty_when_connect_then_returns_io_other() {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::io::{Read, Write};
+    use std::{
+        io::{Read, Write},
+        os::unix::fs::symlink,
+        path::PathBuf,
+    };
 
     use obdient::{error::TransportError, transport::Transport};
 
@@ -159,8 +163,15 @@ mod linux {
     #[test]
     fn given_adapter_gone_when_reconnect_then_returns_disconnected() {
         let (master, slave_path) = pty();
-        let mut transport = SerialTransport::connect(slave_path, BAUD_RATE, READ_TIMEOUT)
-            .expect("failed to connect");
+        // Linux reuses the number of a closed pty, so a test running in parallel can bring the
+        // slave path back. A link of our own stays missing, like the path of an unplugged adapter.
+        let adapter_path: PathBuf =
+            std::env::temp_dir().join(format!("obdient-adapter-{}", std::process::id()));
+        symlink(slave_path, &adapter_path).expect("failed to link the adapter path");
+        let connected: Result<SerialTransport, TransportError> =
+            SerialTransport::connect(adapter_path.display().to_string(), BAUD_RATE, READ_TIMEOUT);
+        std::fs::remove_file(&adapter_path).expect("failed to remove the adapter path");
+        let mut transport: SerialTransport = connected.expect("failed to connect");
         drop(master);
 
         let expected: Result<(), TransportError> = Err(TransportError::Disconnected);
