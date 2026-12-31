@@ -1,6 +1,7 @@
 use obdient::wire_format::{DecodeError, decode_readings, decode_status};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
+use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_blec::{
     Connection, OnDisconnectHandler, get_handler,
@@ -19,12 +20,18 @@ const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 const RECONNECT_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 const RETRY_DELAY: Duration = Duration::from_secs(1);
 /// Locked during each attempt, so the button and the search on open don't connect twice.
-static KEEPS_CONNECTED: tokio::sync::Mutex<bool> = tokio::sync::Mutex::const_new(false);
+static SESSION: tokio::sync::Mutex<Option<Session>> = tokio::sync::Mutex::const_new(None);
 
 const SERVICE_UUID: Uuid = uuid!("eea10001-75b0-4912-a0b6-d5c23b017cc6");
 const READINGS_UUID: Uuid = uuid!("eea10002-75b0-4912-a0b6-d5c23b017cc6");
 const STATUS_UUID: Uuid = uuid!("eea10003-75b0-4912-a0b6-d5c23b017cc6");
 const SCAN_TIMEOUT_MS: u64 = 10_000;
+
+/// The board in use, and the tasks that keep it connected and the page up to date.
+struct Session {
+    address: String,
+    tasks: [JoinHandle<()>; 2],
+}
 
 /// Connects to any board, for the first time that the app is used.
 pub async fn connect(app: AppHandle) -> anyhow::Result<()> {
@@ -47,13 +54,31 @@ pub async fn connect_to_known_board(app: AppHandle) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Leaves the board free for another client. The app doesn't take it back until the user presses
+/// the button or opens the app again.
+pub async fn disconnect() -> anyhow::Result<()> {
+    let mut session = SESSION.lock().await;
+    let Some(active) = session.take() else {
+        return Ok(());
+    };
+
+    // First the tasks: otherwise the app would connect again right after disconnecting.
+    for task in &active.tasks {
+        task.abort();
+    }
+
+    let ble_handler: &Handler = get_handler()?;
+    ble_handler.set_timeouts(Timeouts::default());
+    if let Err(error) = ble_handler.disconnect_device(&active.address).await {
+        log::info!("nothing to disconnect: {error}");
+    }
+    Ok(())
+}
+
 /// Finds the device, shows its messages on the page, and connects again whenever the link is lost.
-pub async fn connect_to(
-    app: AppHandle,
-    accepts: impl Fn(&BleDevice) -> bool,
-) -> anyhow::Result<()> {
-    let mut keeps_connected = KEEPS_CONNECTED.lock().await;
-    if *keeps_connected {
+async fn connect_to(app: AppHandle, accepts: impl Fn(&BleDevice) -> bool) -> anyhow::Result<()> {
+    let mut session = SESSION.lock().await;
+    if session.is_some() {
         return Ok(());
     }
 
@@ -70,11 +95,13 @@ pub async fn connect_to(
         connect: RECONNECT_TIMEOUT,
         ..ble_handler.timeouts()
     });
-    *keeps_connected = true;
-
-    tauri::async_runtime::spawn(keep_connected(device.address, view.clone(), disconnected));
-    tauri::async_runtime::spawn(keep_refreshing(view));
-
+    *session = Some(Session {
+        address: device.address.clone(),
+        tasks: [
+            tauri::async_runtime::spawn(keep_connected(device.address, view.clone(), disconnected)),
+            tauri::async_runtime::spawn(keep_refreshing(view)),
+        ],
+    });
     Ok(())
 }
 

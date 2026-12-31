@@ -13,11 +13,19 @@ const NOTES = { Waiting: "Waiting", Live: "", Old: "Old reading", Unavailable: "
 
 const element = (id) => document.getElementById(id);
 
+/** Whether the user disconnected. The last snapshot can arrive after that. */
+let isReleased = false;
+
+function showButtons(hasBoard) {
+  element("connect").hidden = hasBoard;
+  element("disconnect").hidden = !hasBoard;
+}
+
 /** Rust decides what is live. The page only draws the `SnapshotView` of `snapshot.rs`. */
 function render(snapshot) {
   // Snapshots only arrive once the app has a board, and then it connects again on its own.
-  element("connect").hidden = true;
-  element("state").textContent = STATES[snapshot.state];
+  showButtons(!isReleased);
+  element("state").textContent = isReleased ? "Not connected" : STATES[snapshot.state];
   for (const counter of ["received", "lost", "reconnections"]) {
     element(counter).textContent = snapshot[counter];
   }
@@ -35,16 +43,33 @@ await listen("snapshot", ({ payload }) => render(payload));
 
 element("connect").addEventListener("click", async () => {
   const button = element("connect");
+  isReleased = false;
   button.disabled = true;
   button.textContent = "Connecting";
   element("error").textContent = "";
   try {
     await invoke("connect");
   } catch (error) {
-    button.hidden = false;
+    showButtons(false);
     element("error").textContent = `Can't connect: ${error}`;
   } finally {
     button.disabled = false;
     button.textContent = "Connect to the board";
+  }
+});
+
+element("disconnect").addEventListener("click", async () => {
+  const button = element("disconnect");
+  button.disabled = true;
+  element("error").textContent = "";
+  try {
+    await invoke("disconnect");
+    isReleased = true;
+    showButtons(false);
+    element("state").textContent = "Not connected";
+  } catch (error) {
+    element("error").textContent = `Can't disconnect: ${error}`;
+  } finally {
+    button.disabled = false;
   }
 });

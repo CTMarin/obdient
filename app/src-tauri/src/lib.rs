@@ -12,6 +12,14 @@ async fn connect(app: AppHandle) -> Result<(), String> {
         .map_err(|error| format!("{error:#}"))
 }
 
+/// Called from the page with `invoke("disconnect")`.
+#[tauri::command]
+async fn disconnect() -> Result<(), String> {
+    ble::disconnect()
+        .await
+        .map_err(|error| format!("{error:#}"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -30,7 +38,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect])
+        .invoke_handler(tauri::generate_handler![connect, disconnect])
         .run(tauri::generate_context!())
         .expect("the Tauri application starts");
 }
