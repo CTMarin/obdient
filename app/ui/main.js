@@ -15,6 +15,8 @@ const element = (id) => document.getElementById(id);
 
 /** Rust decides what is live. The page only draws the `SnapshotView` of `snapshot.rs`. */
 function render(snapshot) {
+  // Snapshots only arrive once the app has a board, and then it connects again on its own.
+  element("connect").hidden = true;
   element("state").textContent = STATES[snapshot.state];
   for (const counter of ["received", "lost", "reconnections"]) {
     element(counter).textContent = snapshot[counter];
@@ -38,9 +40,8 @@ element("connect").addEventListener("click", async () => {
   element("error").textContent = "";
   try {
     await invoke("connect");
-    // From here on, the app connects again on its own.
-    button.hidden = true;
   } catch (error) {
+    button.hidden = false;
     element("error").textContent = `Can't connect: ${error}`;
   } finally {
     button.disabled = false;

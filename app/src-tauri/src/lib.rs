@@ -1,4 +1,5 @@
 mod ble;
+mod known_boards;
 mod snapshot;
 
 use tauri::AppHandle;
@@ -20,6 +21,15 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_blec::init())
+        .setup(|app| {
+            let app: AppHandle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) = ble::connect_to_known_board(app).await {
+                    log::warn!("can't look for the known boards: {error:#}");
+                }
+            });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![connect])
         .run(tauri::generate_context!())
         .expect("the Tauri application starts");

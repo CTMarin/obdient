@@ -1,6 +1,5 @@
 use obdient::wire_format::{DecodeError, decode_readings, decode_status};
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicBool};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_blec::{
@@ -12,36 +11,66 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::sleep;
 use uuid::{Uuid, uuid};
 
+use crate::known_boards::{self, KnownBoard};
 use crate::snapshot::Snapshot;
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 
 const RECONNECT_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 const RETRY_DELAY: Duration = Duration::from_secs(1);
-static KEEPS_CONNECTED: AtomicBool = AtomicBool::new(false);
+/// Locked during each attempt, so the button and the search on open don't connect twice.
+static KEEPS_CONNECTED: tokio::sync::Mutex<bool> = tokio::sync::Mutex::const_new(false);
 
 const SERVICE_UUID: Uuid = uuid!("eea10001-75b0-4912-a0b6-d5c23b017cc6");
 const READINGS_UUID: Uuid = uuid!("eea10002-75b0-4912-a0b6-d5c23b017cc6");
 const STATUS_UUID: Uuid = uuid!("eea10003-75b0-4912-a0b6-d5c23b017cc6");
 const SCAN_TIMEOUT_MS: u64 = 10_000;
 
-/// Finds the device, shows its messages on the page, and connects again whenever the link is lost.
+/// Connects to any board, for the first time that the app is used.
 pub async fn connect(app: AppHandle) -> anyhow::Result<()> {
-    if KEEPS_CONNECTED.load(Ordering::Relaxed) {
+    connect_to(app, |_| true).await
+}
+
+/// Looks for a known board until it finds one. Without known boards, the user has to press the
+/// button the first time.
+pub async fn connect_to_known_board(app: AppHandle) -> anyhow::Result<()> {
+    let boards: Vec<KnownBoard> = known_boards::load(&app)?;
+    if boards.is_empty() {
         return Ok(());
     }
 
-    let device: BleDevice = find_device().await?;
+    let is_known = |device: &BleDevice| boards.iter().any(|board| board.address == device.address);
+    while let Err(error) = connect_to(app.clone(), is_known).await {
+        log::info!("no known board yet: {error:#}");
+        sleep(RETRY_DELAY).await;
+    }
+    Ok(())
+}
+
+/// Finds the device, shows its messages on the page, and connects again whenever the link is lost.
+pub async fn connect_to(
+    app: AppHandle,
+    accepts: impl Fn(&BleDevice) -> bool,
+) -> anyhow::Result<()> {
+    let mut keeps_connected = KEEPS_CONNECTED.lock().await;
+    if *keeps_connected {
+        return Ok(());
+    }
+
+    let device: BleDevice = find_device(accepts).await?;
     log::info!("found: {} {}", device.name, device.address);
 
-    let view: View = View::new(app);
+    let view: View = View::new(app.clone());
     let disconnected: oneshot::Receiver<()> = open_session(&device.address, &view).await?;
+    if let Err(error) = known_boards::add(&app, &device.address) {
+        log::warn!("can't save the board: {error:#}");
+    }
     let ble_handler: &Handler = get_handler()?;
     ble_handler.set_timeouts(Timeouts {
         connect: RECONNECT_TIMEOUT,
         ..ble_handler.timeouts()
     });
-    KEEPS_CONNECTED.store(true, Ordering::Relaxed);
+    *keeps_connected = true;
 
     tauri::async_runtime::spawn(keep_connected(device.address, view.clone(), disconnected));
     tauri::async_runtime::spawn(keep_refreshing(view));
@@ -93,7 +122,7 @@ async fn keep_connected(address: String, view: View, mut disconnected: oneshot::
     }
 }
 
-async fn find_device() -> anyhow::Result<BleDevice> {
+async fn find_device(accepts: impl Fn(&BleDevice) -> bool) -> anyhow::Result<BleDevice> {
     let handler = get_handler()?;
     let (sender, mut receiver) = mpsc::channel::<Vec<BleDevice>>(1);
     handler
@@ -107,7 +136,7 @@ async fn find_device() -> anyhow::Result<BleDevice> {
 
     // The channel closes when the scan ends.
     while let Some(devices) = receiver.recv().await {
-        if let Some(device) = devices.into_iter().next() {
+        if let Some(device) = devices.into_iter().find(|device| accepts(device)) {
             handler.stop_scan().await?;
             return Ok(device);
         }
