@@ -6,6 +6,7 @@
   --text: #1a1d20;
   --muted: #5b636b;
   --warning: #8a4b00;
+  --live: #0b6b3a;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -15,6 +16,7 @@
     --text: #eef1f3;
     --muted: #9aa4ad;
     --warning: #ffb454;
+    --live: #5fd394;
   }
 }
 
@@ -105,6 +107,65 @@ article:not([data-condition="Live"]) .value {
 button {
   padding: 0.75rem;
   font: inherit;
+}
+
+.trips {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.actions button {
+  flex: 1 1 12rem;
+}
+
+#trip-note,
+#no-trips {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+#trip-note:empty {
+  display: none;
+}
+
+#trips {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+
+#trips li {
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+  background: var(--panel);
+}
+
+#trips li > p:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  font-weight: 600;
+}
+
+.in-progress {
+  color: var(--live);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+#trips dt {
+  color: var(--muted);
+}
+
+#trips dd {
+  text-align: right;
 }
 
 details {

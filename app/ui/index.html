@@ -46,6 +46,29 @@
       <button id="connect">Connect to the board</button>
       <button id="disconnect" hidden>Disconnect</button>
 
+      <section class="trips">
+        <h2>Trips</h2>
+        <div class="actions">
+          <button id="restart-trip">Start a new trip</button>
+          <button id="continue-trip" hidden>Continue the previous trip</button>
+        </div>
+        <p id="trip-note" role="status"></p>
+        <p id="no-trips" hidden>No trips yet. They are recorded while the board sends readings.</p>
+        <ol id="trips"></ol>
+      </section>
+
+      <template id="trip">
+        <li>
+          <p><time></time> <span class="duration"></span></p>
+          <p class="in-progress" hidden>In progress</p>
+          <dl>
+            <dt>Distance, approx.</dt><dd class="distance"></dd>
+            <dt>Average</dt><dd class="average"></dd>
+            <dt>Maximum</dt><dd class="maximum"></dd>
+          </dl>
+        </li>
+      </template>
+
       <details>
         <summary>Diagnostics</summary>
         <dl>

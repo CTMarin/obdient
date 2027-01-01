@@ -49,6 +49,16 @@ fn continue_previous_trip(history: State<'_, Mutex<History>>) -> Result<(), Stri
         .map_err(|error| error.to_string())
 }
 
+/// Called from the page with `invoke("can_continue_trip")`.
+#[tauri::command]
+fn can_continue_trip(history: State<'_, Mutex<History>>) -> Result<bool, String> {
+    history
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .can_continue_trip()
+        .map_err(|error| error.to_string())
+}
+
 /// Called from the page with `invoke("trips")`.
 #[tauri::command]
 fn trips(history: State<'_, Mutex<History>>) -> Result<Vec<Trip>, String> {
@@ -94,6 +104,7 @@ pub fn run() {
             disconnect,
             restart_trip,
             continue_previous_trip,
+            can_continue_trip,
             trips
         ])
         .run(tauri::generate_context!())

@@ -141,6 +141,11 @@ impl History {
         self.current_segment = None;
     }
 
+    /// Whether the current trip can be joined to the previous one.
+    pub fn can_continue_trip(&self) -> rusqlite::Result<bool> {
+        Ok(self.trips_to_join()?.is_some())
+    }
+
     /// The current trip and the previous one, if the current one can be joined to it.
     fn trips_to_join(&self) -> rusqlite::Result<Option<(i64, i64)>> {
         let Some(segment) = &self.current_segment else {
