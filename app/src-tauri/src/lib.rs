@@ -3,9 +3,13 @@ mod history;
 mod known_boards;
 mod snapshot;
 
-use std::{fs, path::PathBuf, sync::Mutex};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{Mutex, PoisonError},
+};
 
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, State};
 
 use crate::history::History;
 
@@ -23,6 +27,24 @@ async fn disconnect() -> Result<(), String> {
     ble::disconnect()
         .await
         .map_err(|error| format!("{error:#}"))
+}
+
+/// Called from the page with `invoke("restart_trip")`.
+#[tauri::command]
+fn restart_trip(history: State<'_, Mutex<History>>) {
+    history
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .restart_trip();
+}
+
+#[tauri::command]
+fn continue_previous_trip(history: State<'_, Mutex<History>>) -> Result<(), String> {
+    history
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .continue_previous_trip()
+        .map_err(|error| error.to_string())
 }
 
 fn open_history(app: &AppHandle) -> anyhow::Result<History> {
@@ -55,7 +77,12 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect, disconnect])
+        .invoke_handler(tauri::generate_handler![
+            connect,
+            disconnect,
+            restart_trip,
+            continue_previous_trip
+        ])
         .run(tauri::generate_context!())
         .expect("the Tauri application starts");
 }
