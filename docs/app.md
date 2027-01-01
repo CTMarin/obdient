@@ -2,15 +2,18 @@
 
 Back to the [README](../README.md).
 
-`app/` connects to the board over BLE and shows a dashboard with the live readings. After the first time, opening it is enough: it finds the board on its own. It's built with [Tauri](https://tauri.app), and on an iPhone it keeps receiving the readings with the phone locked.
+`app/` connects to the board over BLE and shows a dashboard with the live readings and a list of the trips. After the first time, opening it is enough: it finds the board on its own. It's built with [Tauri](https://tauri.app), and on an iPhone it keeps receiving and recording the readings with the phone locked.
 
-It runs on macOS and iOS from the same code. Tauri shows a web page in the web view of the system, and everything else is Rust: Bluetooth, the decoding with `obdient`, and which values are old. The page only draws what it receives, because iOS can stop the JavaScript of a page that isn't visible.
+It runs on macOS and iOS from the same code. Tauri shows a web page in the web view of the system, and everything else is Rust: Bluetooth, the decoding with `obdient`, which values are old, and the trips. The page only draws what it receives, because iOS can stop the JavaScript of a page that isn't visible.
 
 | Path | What it is |
 |------|------------|
 | `app/ui/` | The page, in plain HTML and JavaScript |
 | `app/src-tauri/src/ble.rs` | Finds the board, connects, receives its messages, connects again and disconnects |
 | `app/src-tauri/src/snapshot.rs` | What the app knows about the board, and what the page shows of it |
+| `app/src-tauri/src/history.rs` | The database: saves the readings, and splits and joins the trips |
+| `app/src-tauri/src/trip.rs` | The distance, duration and speeds of a trip |
+| `app/src-tauri/migrations/` | The tables of the database, in SQL |
 | `app/src-tauri/src/known_boards.rs` | The list of known boards, saved in the data folder of the app |
 | `app/src-tauri/tauri.conf.json` | Tauri configuration |
 | `app/src-tauri/Info.plist`, `Info.ios.plist` | Bluetooth permission, and Bluetooth in the background on iOS |
@@ -77,6 +80,42 @@ The rules are the same as on the [web page](web.md), but here they're in Rust (`
 
 The counters of received and lost messages and of reconnections are under "Diagnostics".
 
+## Trips
+
+The app records on its own while readings arrive, with nothing to press.
+
+- **A trip starts** with the first reading after more than 5 minutes without any, or when the readings come from another board.
+- **Start a new trip** ends the current one at any moment, to measure from there. The new one starts with the next reading.
+- **Continue the previous trip** joins the current trip to the one before, for example after a stop to eat. It is offered if both come from the same board and the stop was 3 hours or less.
+
+Each trip shows its start, duration, distance, average speed and maximum speed. The trip that is being recorded is marked as "In progress".
+
+- **The duration doesn't count the stops** between the parts of a joined trip.
+- **The distance is approximate.** The car doesn't send it, so the app adds up speed by time between consecutive readings. It counts nothing for a gap of more than 10 seconds, so it can fall short.
+- **The average speed** is the distance divided by the duration, so it includes traffic lights.
+
+### How they are stored
+
+The readings go to a SQLite database, `history.db`, in the data folder of the app. SQLite is compiled into the app.
+
+```text
+trips     id
+segments  id, trip_id, board_address
+readings  segment_id, received_at, value_id, value
+```
+
+A segment is a stretch of readings without long gaps, and a trip is one or more segments. Joining two trips only changes the trip that a segment belongs to. The readings never change, and the figures of a trip are calculated from them each time.
+
+With the four values of the emulator, an hour takes about 0.6 MB.
+
+If a reading can't be saved, the live values go on, the page warns that the trip isn't being recorded, and the cause is in the log. That reading is lost.
+
+On the Mac, you can look at the trips with:
+
+```sh
+sqlite3 -box ~/Library/Application\ Support/io.github.ctmarin.obdient/history.db "SELECT * FROM segments"
+```
+
 ## Connecting
 
 - **The first time,** the button connects to the first board it finds, and the app saves it in a list of known boards.
@@ -100,11 +139,19 @@ On an iPhone 12 mini with iOS 17.2.1, with the board polling the emulator:
 
 On the Mac, stopping the emulator turns the values old, and the app connected again after the board was without power for about 2 minutes.
 
-The rules for old values and the counters have unit tests: run `cargo test --lib` in `app/src-tauri`.
+The trips, with the emulator too:
+
+- **Recording with the iPhone locked for 10 minutes:** the trip had 10 minutes, 7.8 km and an average of 47 km/h, so no stretch was missing.
+- **On the Mac:** closing and opening the app within 5 minutes goes on with the same trip, and after a longer time it starts another. I also started new trips and joined them again, and made the saving fail to see the warning.
+
+The rules for old values, the counters and the trips have unit tests: run `cargo test --lib` in `app/src-tauri`.
 
 ## Known limits
 
 - If you close the app from the app switcher, or iOS ends it, it doesn't connect again until you open it.
 - With several boards, it connects to the first known one it finds, and there's no way to choose. To add a second board, turn the first one off.
+- The distance hasn't been compared with the odometer of a car yet.
+- Trips can't be deleted, and two trips can only be joined while the second one is the current one.
+- What the board sends while the phone is away is lost, so it's missing from the trip.
 - I haven't tried a whole night without the board, the app in a real car, or Android.
 - CI doesn't build the app.
