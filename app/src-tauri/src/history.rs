@@ -1,7 +1,9 @@
 use std::path::Path;
 
 use obdient::{pid::Pid, wire_format::value_id};
-use rusqlite::{Connection, OptionalExtension, Transaction};
+use rusqlite::{Connection, OptionalExtension, Statement, Transaction};
+
+use crate::trip::{SegmentReadings, Trip, TripSummary};
 
 const CREATE_TRIPS: &str = include_str!("../migrations/001_trips.sql");
 /// A longer time without readings starts a new trip.
@@ -110,6 +112,30 @@ impl History {
         transaction.commit()
     }
 
+    /// All the trips, the newest first.
+    pub fn trips(&self) -> rusqlite::Result<Vec<Trip>> {
+        let mut statement: Statement = self
+            .database
+            .prepare("SELECT id FROM trips ORDER BY id DESC")?;
+        let ids: Vec<i64> = statement
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+
+        let mut trips: Vec<Trip> = Vec::new();
+        for id in ids {
+            let segments: Vec<SegmentReadings> = trip_segments(&self.database, id)?;
+            let Some(first_segment) = segments.first() else {
+                continue;
+            };
+            trips.push(Trip {
+                id,
+                started_at: first_segment.started_at,
+                summary: TripSummary::new(&segments),
+            });
+        }
+        Ok(trips)
+    }
+
     /// The next reading starts a new trip. What was recorded stays in the previous one.
     pub fn restart_trip(&mut self) {
         self.current_segment = None;
@@ -177,6 +203,39 @@ fn trip_span(database: &Connection, trip_id: i64) -> rusqlite::Result<(String, i
         [trip_id],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )
+}
+
+/// The time and the speed of each reading of a segment, in order.
+fn segment_speeds(database: &Connection, segment_id: i64) -> rusqlite::Result<Vec<(i64, f64)>> {
+    let mut statement: Statement = database.prepare(
+        "SELECT received_at, value
+        FROM readings
+        WHERE segment_id = ?1 AND value_id = ?2
+        ORDER BY received_at",
+    )?;
+    let rows = statement.query_map((segment_id, value_id(Pid::VehicleSpeed)), |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?;
+    rows.collect()
+}
+
+fn trip_segments(database: &Connection, trip_id: i64) -> rusqlite::Result<Vec<SegmentReadings>> {
+    let mut statement: Statement = database.prepare(
+        "SELECT id,
+                (SELECT min(received_at) FROM readings WHERE segment_id = segments.id),
+                (SELECT max(received_at) FROM readings WHERE segment_id = segments.id)
+         FROM segments
+         WHERE trip_id = ?1
+         ORDER BY id",
+    )?;
+    let rows = statement.query_map([trip_id], |row| {
+        Ok(SegmentReadings {
+            started_at: row.get(1)?,
+            ended_at: row.get(2)?,
+            speeds: segment_speeds(database, row.get(0)?)?,
+        })
+    })?;
+    rows.collect()
 }
 
 #[cfg(test)]
@@ -429,5 +488,73 @@ mod tests {
             [(1, 1, START), (1, 2, START + 1000), (1, 3, START + 2000)]
         );
         assert_eq!(count_trips(&history), 1);
+    }
+
+    #[test]
+    fn given_a_trip_with_a_stop_when_read_its_segments_then_has_the_times_and_speeds_of_each() {
+        let after_stop: i64 = START + 45 * 60 * 1000;
+        let mut history: History = new_history();
+        save_speed(&mut history, BOARD, START);
+        history
+            .save(BOARD, &[(Pid::EngineSpeed, 2140.0)], START + 1000)
+            .expect("the reading is saved");
+        save_speed(&mut history, BOARD, after_stop);
+        continue_trip(&mut history);
+        history.restart_trip();
+        save_speed(&mut history, BOARD, after_stop + 1000);
+
+        let segments: Vec<(i64, i64, Vec<(i64, f64)>)> = trip_segments(&history.database, 1)
+            .expect("the segments are read")
+            .into_iter()
+            .map(|segment| (segment.started_at, segment.ended_at, segment.speeds))
+            .collect();
+
+        assert_eq!(
+            segments,
+            [
+                (START, START + 1000, vec![(START, 50.0)]),
+                (after_stop, after_stop, vec![(after_stop, 50.0)]),
+            ]
+        );
+    }
+
+    #[test]
+    fn given_readings_out_of_order_when_read_the_speeds_then_are_sorted_by_time() {
+        let mut history: History = new_history();
+        for received_at in [START, START + 2000, START + 1000] {
+            save_speed(&mut history, BOARD, received_at);
+        }
+
+        let times: Vec<i64> = segment_speeds(&history.database, 1)
+            .expect("the speeds are read")
+            .into_iter()
+            .map(|(received_at, _)| received_at)
+            .collect();
+
+        assert_eq!(times, [START, START + 1000, START + 2000]);
+    }
+
+    #[test]
+    fn given_several_trips_when_list_them_then_the_newest_is_first_with_its_summary() {
+        let second_start: i64 = START + MAX_STOP_MS;
+        let mut history: History = new_history();
+        for second in 0..=10 {
+            save_speed(&mut history, BOARD, START + second * 1000);
+        }
+        save_speed(&mut history, BOARD, second_start);
+
+        let trips: Vec<Trip> = history.trips().expect("the trips are read");
+
+        let starts: Vec<(i64, i64, i64)> = trips
+            .iter()
+            .map(|trip| (trip.id, trip.started_at, trip.summary.duration_ms))
+            .collect();
+        assert_eq!(starts, [(2, second_start, 0), (1, START, 10_000)]);
+        assert_eq!(trips[1].summary.maximum_speed, Some(50.0));
+    }
+
+    #[test]
+    fn given_no_trips_when_list_them_then_is_empty() {
+        assert_eq!(new_history().trips().expect("the trips are read"), []);
     }
 }

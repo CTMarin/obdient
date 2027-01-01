@@ -2,6 +2,7 @@ mod ble;
 mod history;
 mod known_boards;
 mod snapshot;
+mod trip;
 
 use std::{
     fs,
@@ -11,7 +12,7 @@ use std::{
 
 use tauri::{AppHandle, Manager, State};
 
-use crate::history::History;
+use crate::{history::History, trip::Trip};
 
 /// Called from the page with `invoke("connect")`. An `Err` rejects the promise there.
 #[tauri::command]
@@ -38,12 +39,23 @@ fn restart_trip(history: State<'_, Mutex<History>>) {
         .restart_trip();
 }
 
+/// Called from the page with `invoke("continue_previous_trip")`.
 #[tauri::command]
 fn continue_previous_trip(history: State<'_, Mutex<History>>) -> Result<(), String> {
     history
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .continue_previous_trip()
+        .map_err(|error| error.to_string())
+}
+
+/// Called from the page with `invoke("trips")`.
+#[tauri::command]
+fn trips(history: State<'_, Mutex<History>>) -> Result<Vec<Trip>, String> {
+    history
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .trips()
         .map_err(|error| error.to_string())
 }
 
@@ -81,7 +93,8 @@ pub fn run() {
             connect,
             disconnect,
             restart_trip,
-            continue_previous_trip
+            continue_previous_trip,
+            trips
         ])
         .run(tauri::generate_context!())
         .expect("the Tauri application starts");
