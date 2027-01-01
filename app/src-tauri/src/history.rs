@@ -50,14 +50,15 @@ impl History {
     }
 
     /// Saves the readings of one message. Starts a new trip if the last one has ended.
+    /// Returns whether it has started one.
     pub fn save(
         &mut self,
         board_address: &str,
         values: &[(Pid, f32)],
         received_at: i64,
-    ) -> rusqlite::Result<()> {
+    ) -> rusqlite::Result<bool> {
         if values.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
 
         let current_segment_id: Option<i64> = self
@@ -94,7 +95,7 @@ impl History {
             board_address: board_address.to_string(),
             last_received_at: received_at,
         });
-        Ok(())
+        Ok(current_segment_id.is_none())
     }
 
     /// Joins the current trip to the previous one, for example after a stop to eat.
@@ -508,19 +509,16 @@ mod tests {
         history.restart_trip();
         save_speed(&mut history, BOARD, after_stop + 1000);
 
-        let segments: Vec<(i64, i64, Vec<(i64, f64)>)> = trip_segments(&history.database, 1)
-            .expect("the segments are read")
-            .into_iter()
-            .map(|segment| (segment.started_at, segment.ended_at, segment.speeds))
-            .collect();
+        let segments: Vec<SegmentReadings> =
+            trip_segments(&history.database, 1).expect("the segments are read");
 
-        assert_eq!(
-            segments,
-            [
-                (START, START + 1000, vec![(START, 50.0)]),
-                (after_stop, after_stop, vec![(after_stop, 50.0)]),
-            ]
-        );
+        let spans: Vec<(i64, i64)> = segments
+            .iter()
+            .map(|segment| (segment.started_at, segment.ended_at))
+            .collect();
+        assert_eq!(spans, [(START, START + 1000), (after_stop, after_stop)]);
+        assert_eq!(segments[0].speeds, [(START, 50.0)]);
+        assert_eq!(segments[1].speeds, [(after_stop, 50.0)]);
     }
 
     #[test]
@@ -561,5 +559,21 @@ mod tests {
     #[test]
     fn given_no_trips_when_list_them_then_is_empty() {
         assert_eq!(new_history().trips().expect("the trips are read"), []);
+    }
+
+    #[test]
+    fn given_readings_when_save_then_tells_if_a_trip_has_started() {
+        let mut history: History = new_history();
+        let mut save = |values: &[(Pid, f32)], received_at: i64| {
+            history
+                .save(BOARD, values, received_at)
+                .expect("the message is saved")
+        };
+        let values: [(Pid, f32); 1] = [(Pid::VehicleSpeed, 50.0)];
+
+        assert!(!save(&[], START));
+        assert!(save(&values, START));
+        assert!(!save(&values, START + 1000));
+        assert!(save(&values, START + 1000 + MAX_GAP_MS + 1));
     }
 }

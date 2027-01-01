@@ -12,8 +12,6 @@ const STATES = {
 const NOTES = { Waiting: "Waiting", Live: "", Old: "Old reading", Unavailable: "Not available" };
 
 const TRIPS_REFRESH_MS = 30_000;
-/** The board sends a reading each second, and the new trip starts with the next one. */
-const NEW_TRIP_DELAY_MS = 2_000;
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -21,7 +19,7 @@ const element = (id) => document.getElementById(id);
 
 /** Whether the user disconnected. The last snapshot can arrive after that. */
 let isReleased = false;
-/** Whether live readings are arriving, which Rust saves in the newest trip. */
+/** Whether live readings are arriving and being saved, in the newest trip. */
 let isRecording = false;
 
 function showButtons(hasBoard) {
@@ -47,15 +45,16 @@ function render(snapshot) {
   }
 
   const metrics = Object.values(snapshot.metrics);
-  setRecording(!isReleased && metrics.some(({ condition }) => condition === "Live"));
+  const isLive = metrics.some(({ condition }) => condition === "Live");
+  setRecording(!isReleased && isLive && !snapshot.recording_failed);
+  element("recording-failed").textContent = snapshot.recording_failed
+    ? "The trip isn't being recorded. The readings can't be saved."
+    : "";
 }
 
-/** The first live reading can start a trip, so the mark waits for the new list. */
 function setRecording(isLive) {
-  if (isLive === isRecording) return;
   isRecording = isLive;
-  if (isLive) setTimeout(showTrips, NEW_TRIP_DELAY_MS);
-  else markTripInProgress();
+  markTripInProgress();
 }
 
 /** The newest trip is the first one. */
@@ -65,6 +64,10 @@ function markTripInProgress() {
 }
 
 await listen("snapshot", ({ payload }) => render(payload));
+await listen("trip-started", () => {
+  element("trip-note").textContent = "";
+  showTrips();
+});
 
 element("connect").addEventListener("click", async () => {
   const button = element("connect");
@@ -140,7 +143,6 @@ element("restart-trip").addEventListener("click", async () => {
     await invoke("restart_trip");
     element("trip-note").textContent = "The next reading starts a new trip.";
     element("continue-trip").hidden = true;
-    setTimeout(showTrips, NEW_TRIP_DELAY_MS);
   } catch (error) {
     element("trip-note").textContent = `Can't start a new trip: ${error}`;
   }

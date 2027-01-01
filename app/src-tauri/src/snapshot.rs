@@ -48,6 +48,8 @@ pub struct Snapshot {
     last_readings: Vec<LastReading>,
     last_message_at: Option<SystemTime>,
     last_sequence: Option<u16>,
+    /// Whether the last readings couldn't be saved.
+    pub recording_failed: bool,
 }
 
 /// What the page receives. It is calculated from the snapshot at a given time.
@@ -58,6 +60,7 @@ pub struct SnapshotView {
     received: u32,
     lost: u32,
     reconnections: u32,
+    recording_failed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -88,6 +91,7 @@ impl Snapshot {
             last_readings: vec![],
             last_message_at: None,
             last_sequence: None,
+            recording_failed: false,
         }
     }
 
@@ -113,6 +117,7 @@ impl Snapshot {
             received: self.received,
             lost: self.lost,
             reconnections: self.reconnections,
+            recording_failed: self.recording_failed,
         }
     }
 

@@ -96,11 +96,13 @@ article:not([data-condition="Live"]) .value {
 }
 
 [data-condition="Old"] .note,
-#error {
+#error,
+#recording-failed {
   color: var(--warning);
 }
 
-#error:empty {
+#error:empty,
+#recording-failed:empty {
   display: none;
 }
 

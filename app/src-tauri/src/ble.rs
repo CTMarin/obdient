@@ -237,8 +237,11 @@ impl View {
             Ok(message) => {
                 log::info!("readings: {message:?}");
                 let now: SystemTime = SystemTime::now();
-                self.update(|snapshot| snapshot.apply_readings(&message, now));
-                self.save(&message.values, now);
+                let is_saved: bool = self.save(&message.values, now);
+                self.update(|snapshot| {
+                    snapshot.apply_readings(&message, now);
+                    snapshot.recording_failed = !is_saved;
+                });
             }
             Err(error) => log_malformed("readings", error),
         }
@@ -253,18 +256,32 @@ impl View {
         }
     }
 
-    /// A failure is only logged: the live readings don't depend on the history.
-    fn save(&self, values: &[(Pid, f32)], now: SystemTime) {
+    /// Returns whether they were saved. A failure doesn't stop the live readings.
+    fn save(&self, values: &[(Pid, f32)], now: SystemTime) -> bool {
         let Some(history) = self.app.try_state::<Mutex<History>>() else {
-            return;
+            return false;
         };
         let received_at: i64 = now
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_millis() as i64);
 
-        let mut history_guard = history.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Err(error) = history_guard.save(&self.board_address, values, received_at) {
-            log::error!("can't save the readings: {error}");
+        let result = history.lock().unwrap_or_else(PoisonError::into_inner).save(
+            &self.board_address,
+            values,
+            received_at,
+        );
+        match result {
+            Ok(true) => {
+                if let Err(error) = self.app.emit("trip-started", ()) {
+                    log::warn!("can't tell the page about the new trip: {error}");
+                }
+                true
+            }
+            Ok(false) => true,
+            Err(error) => {
+                log::error!("can't save the readings: {error}");
+                false
+            }
         }
     }
 }
