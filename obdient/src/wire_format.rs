@@ -131,7 +131,7 @@ fn state_from_code(code: u8) -> Option<DeviceState> {
     }
 }
 
-fn value_id(pid: Pid) -> u8 {
+pub fn value_id(pid: Pid) -> u8 {
     match pid {
         Pid::EngineSpeed => 0x01,
         Pid::VehicleSpeed => 0x02,

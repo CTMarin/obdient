@@ -1,8 +1,13 @@
 mod ble;
+mod history;
 mod known_boards;
 mod snapshot;
 
-use tauri::AppHandle;
+use std::{fs, path::PathBuf, sync::Mutex};
+
+use tauri::{AppHandle, Manager};
+
+use crate::history::History;
 
 /// Called from the page with `invoke("connect")`. An `Err` rejects the promise there.
 #[tauri::command]
@@ -20,6 +25,12 @@ async fn disconnect() -> Result<(), String> {
         .map_err(|error| format!("{error:#}"))
 }
 
+fn open_history(app: &AppHandle) -> anyhow::Result<History> {
+    let directory: PathBuf = app.path().app_data_dir()?;
+    fs::create_dir_all(&directory)?;
+    Ok(History::open(&directory.join("history.db"))?)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -31,6 +42,12 @@ pub fn run() {
         .plugin(tauri_plugin_blec::init())
         .setup(|app| {
             let app: AppHandle = app.handle().clone();
+            match open_history(&app) {
+                Ok(history) => {
+                    app.manage(Mutex::new(history));
+                }
+                Err(error) => log::error!("can't open the history: {error:#}"),
+            }
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = ble::connect_to_known_board(app).await {
                     log::warn!("can't look for the known boards: {error:#}");

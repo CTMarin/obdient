@@ -1,8 +1,9 @@
+use obdient::pid::Pid;
 use obdient::wire_format::{DecodeError, decode_readings, decode_status};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::async_runtime::JoinHandle;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_blec::{
     Connection, OnDisconnectHandler, get_handler,
     models::{BleDevice, ScanFilter},
@@ -12,6 +13,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::sleep;
 use uuid::{Uuid, uuid};
 
+use crate::history::History;
 use crate::known_boards::{self, KnownBoard};
 use crate::snapshot::Snapshot;
 
@@ -85,7 +87,7 @@ async fn connect_to(app: AppHandle, accepts: impl Fn(&BleDevice) -> bool) -> any
     let device: BleDevice = find_device(accepts).await?;
     log::info!("found: {} {}", device.name, device.address);
 
-    let view: View = View::new(app.clone());
+    let view: View = View::new(app.clone(), device.address.clone());
     let disconnected: oneshot::Receiver<()> = open_session(&device.address, &view).await?;
     if let Err(error) = known_boards::add(&app, &device.address) {
         log::warn!("can't save the board: {error:#}");
@@ -207,13 +209,15 @@ async fn keep_refreshing(view: View) {
 #[derive(Clone)]
 struct View {
     app: AppHandle,
+    board_address: String,
     snapshot: Arc<Mutex<Snapshot>>,
 }
 
 impl View {
-    fn new(app: AppHandle) -> Self {
+    fn new(app: AppHandle, board_address: String) -> Self {
         Self {
             app,
+            board_address,
             snapshot: Arc::new(Mutex::new(Snapshot::new())),
         }
     }
@@ -232,7 +236,9 @@ impl View {
         match decode_readings(bytes) {
             Ok(message) => {
                 log::info!("readings: {message:?}");
-                self.update(|snapshot| snapshot.apply_readings(&message, SystemTime::now()));
+                let now: SystemTime = SystemTime::now();
+                self.update(|snapshot| snapshot.apply_readings(&message, now));
+                self.save(&message.values, now);
             }
             Err(error) => log_malformed("readings", error),
         }
@@ -244,6 +250,21 @@ impl View {
         change(&mut snapshot);
         if let Err(error) = self.app.emit("snapshot", snapshot.view(SystemTime::now())) {
             log::warn!("can't update the page: {error}");
+        }
+    }
+
+    /// A failure is only logged: the live readings don't depend on the history.
+    fn save(&self, values: &[(Pid, f32)], now: SystemTime) {
+        let Some(history) = self.app.try_state::<Mutex<History>>() else {
+            return;
+        };
+        let received_at: i64 = now
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis() as i64);
+
+        let mut history_guard = history.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Err(error) = history_guard.save(&self.board_address, values, received_at) {
+            log::error!("can't save the readings: {error}");
         }
     }
 }
