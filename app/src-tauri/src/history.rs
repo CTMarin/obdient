@@ -7,9 +7,24 @@ const CREATE_TRIPS: &str = include_str!("../migrations/001_trips.sql");
 /// A longer time without readings starts a new trip.
 const MAX_GAP_MS: i64 = 5 * 60 * 1000;
 
+/// The segment that the readings are being saved to.
+struct Segment {
+    id: i64,
+    board_address: String,
+    last_received_at: i64,
+}
+
+impl Segment {
+    fn accepts(&self, board_address: &str, received_at: i64) -> bool {
+        self.board_address == board_address && received_at - self.last_received_at <= MAX_GAP_MS
+    }
+}
+
 /// The saved trips. A trip has one or more segments, and each reading belongs to a segment.
 pub struct History {
     database: Connection,
+    /// Without one, the next reading starts a new trip.
+    current_segment: Option<Segment>,
 }
 
 impl History {
@@ -23,7 +38,11 @@ impl History {
         if version == 0 {
             database.execute_batch(CREATE_TRIPS)?;
         }
-        Ok(Self { database })
+        let current_segment: Option<Segment> = last_segment(&database)?;
+        Ok(Self {
+            database,
+            current_segment,
+        })
     }
 
     /// Saves the readings of one message. Starts a new trip if the last one has ended.
@@ -37,10 +56,15 @@ impl History {
             return Ok(());
         }
 
-        let current_segment: Option<i64> = self.current_segment(board_address, received_at)?;
+        let current_segment_id: Option<i64> = self
+            .current_segment
+            .as_ref()
+            .filter(|segment| segment.accepts(board_address, received_at))
+            .map(|segment| segment.id);
+
         let transaction: Transaction = self.database.transaction()?;
 
-        let segment_id: i64 = match current_segment {
+        let segment_id: i64 = match current_segment_id {
             Some(id) => id,
             None => {
                 transaction.execute("INSERT INTO trips DEFAULT VALUES", [])?;
@@ -60,41 +84,43 @@ impl History {
             )?;
         }
 
-        transaction.commit()
+        transaction.commit()?;
+        self.current_segment = Some(Segment {
+            id: segment_id,
+            board_address: board_address.to_string(),
+            last_received_at: received_at,
+        });
+        Ok(())
     }
 
-    /// The last segment, if a reading of this board and time still belongs to it.
-    fn current_segment(
-        &self,
-        board_address: &str,
-        received_at: i64,
-    ) -> rusqlite::Result<Option<i64>> {
-        let last_segment: Option<(i64, String, i64)> = self
-            .database
-            .query_row(
-                "SELECT id, board_address, (
-                    SELECT max(received_at)
-                    FROM readings
-                    WHERE segment_id = segments.id
-                )
-                FROM segments
-                ORDER BY id DESC
-                LIMIT 1",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    /// The next reading starts a new trip. What was recorded stays in the previous one.
+    pub fn restart_trip(&mut self) {
+        self.current_segment = None;
+    }
+}
+
+/// The app may have closed in the middle of a trip, so the last segment can go on.
+fn last_segment(database: &Connection) -> rusqlite::Result<Option<Segment>> {
+    database
+        .query_row(
+            "SELECT id, board_address, (
+                SELECT max(received_at)
+                FROM readings
+                WHERE segment_id = segments.id
             )
-            .optional()?;
-
-        let Some((id, last_board, last_received_at)) = last_segment else {
-            return Ok(None);
-        };
-
-        if last_board == board_address && received_at - last_received_at <= MAX_GAP_MS {
-            Ok(Some(id))
-        } else {
-            Ok(None)
-        }
-    }
+            FROM segments
+            ORDER BY id DESC
+            LIMIT 1",
+            [],
+            |row| {
+                Ok(Segment {
+                    id: row.get(0)?,
+                    board_address: row.get(1)?,
+                    last_received_at: row.get(2)?,
+                })
+            },
+        )
+        .optional()
 }
 
 #[cfg(test)]
@@ -238,5 +264,42 @@ mod tests {
             .expect("the rows have the right types");
 
         assert_eq!(values, [(1, 2140.0), (4, 12.5)]);
+    }
+
+    #[test]
+    fn given_a_restart_when_save_then_only_the_next_reading_starts_a_trip() {
+        let mut history: History = new_history();
+        save_speed(&mut history, BOARD, START);
+        history.restart_trip();
+        save_speed(&mut history, BOARD, START + 1000);
+        save_speed(&mut history, BOARD, START + 2000);
+
+        assert_eq!(
+            saved_readings(&history),
+            [(1, 1, START), (2, 2, START + 1000), (2, 2, START + 2000)]
+        );
+    }
+
+    #[test]
+    fn given_a_restart_without_readings_when_restart_again_then_there_are_no_empty_trips() {
+        let mut history: History = new_history();
+        history.restart_trip();
+        history.restart_trip();
+
+        assert_eq!(count_trips(&history), 0);
+    }
+
+    #[test]
+    fn given_the_app_closed_during_a_trip_when_save_then_goes_on_with_it_within_the_maximum_gap() {
+        for (gap, expected_trips) in [(MAX_GAP_MS, 1), (MAX_GAP_MS + 1, 2)] {
+            let mut history: History = new_history();
+            save_speed(&mut history, BOARD, START);
+
+            let mut reopened: History =
+                History::prepare(history.database).expect("the database opens again");
+            save_speed(&mut reopened, BOARD, START + gap);
+
+            assert_eq!(count_trips(&reopened), expected_trips, "{gap}");
+        }
     }
 }
