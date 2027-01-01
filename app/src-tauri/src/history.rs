@@ -6,6 +6,8 @@ use rusqlite::{Connection, OptionalExtension, Transaction};
 const CREATE_TRIPS: &str = include_str!("../migrations/001_trips.sql");
 /// A longer time without readings starts a new trip.
 const MAX_GAP_MS: i64 = 5 * 60 * 1000;
+/// A trip that ended longer ago can't be continued.
+const MAX_STOP_MS: i64 = 3 * 60 * 60 * 1000;
 
 /// The segment that the readings are being saved to.
 struct Segment {
@@ -93,9 +95,50 @@ impl History {
         Ok(())
     }
 
+    /// Joins the current trip to the previous one, for example after a stop to eat.
+    pub fn continue_previous_trip(&mut self) -> rusqlite::Result<()> {
+        let Some((current_trip, previous_trip)) = self.trips_to_join()? else {
+            return Ok(());
+        };
+
+        let transaction: Transaction = self.database.transaction()?;
+        transaction.execute(
+            "UPDATE segments SET trip_id = ?1 WHERE trip_id = ?2",
+            (previous_trip, current_trip),
+        )?;
+        transaction.execute("DELETE FROM trips WHERE id = ?1", [current_trip])?;
+        transaction.commit()
+    }
+
     /// The next reading starts a new trip. What was recorded stays in the previous one.
     pub fn restart_trip(&mut self) {
         self.current_segment = None;
+    }
+
+    /// The current trip and the previous one, if the current one can be joined to it.
+    fn trips_to_join(&self) -> rusqlite::Result<Option<(i64, i64)>> {
+        let Some(segment) = &self.current_segment else {
+            return Ok(None);
+        };
+        let (current_trip, previous_trip): (i64, Option<i64>) = self.database.query_row(
+            "SELECT trip_id, (SELECT max(id) FROM trips WHERE id < trip_id)
+             FROM segments
+             WHERE id = ?1",
+            [segment.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let Some(previous_trip) = previous_trip else {
+            return Ok(None);
+        };
+
+        let (current_board, current_start, _) = trip_span(&self.database, current_trip)?;
+        let (previous_board, _, previous_end) = trip_span(&self.database, previous_trip)?;
+
+        if current_board == previous_board && current_start - previous_end <= MAX_STOP_MS {
+            Ok(Some((current_trip, previous_trip)))
+        } else {
+            Ok(None)
+        }
     }
 }
 
@@ -121,6 +164,19 @@ fn last_segment(database: &Connection) -> rusqlite::Result<Option<Segment>> {
             },
         )
         .optional()
+}
+
+/// The board of a trip, and the times of its first and last readings.
+fn trip_span(database: &Connection, trip_id: i64) -> rusqlite::Result<(String, i64, i64)> {
+    database.query_row(
+        "SELECT board_address, min(received_at), max(received_at)
+         FROM segments
+         JOIN readings ON readings.segment_id = segments.id
+         WHERE trip_id = ?1
+         GROUP BY board_address",
+        [trip_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
 }
 
 #[cfg(test)]
@@ -301,5 +357,77 @@ mod tests {
 
             assert_eq!(count_trips(&reopened), expected_trips, "{gap}");
         }
+    }
+
+    fn continue_trip(history: &mut History) {
+        history
+            .continue_previous_trip()
+            .expect("the trips are joined");
+    }
+
+    #[test]
+    fn given_a_stop_when_continue_then_the_next_readings_also_go_to_the_previous_trip() {
+        let after_stop: i64 = START + 45 * 60 * 1000;
+        let mut history: History = new_history();
+        save_speed(&mut history, BOARD, START);
+        save_speed(&mut history, BOARD, after_stop);
+        continue_trip(&mut history);
+        save_speed(&mut history, BOARD, after_stop + 1000);
+
+        assert_eq!(
+            saved_readings(&history),
+            [(1, 1, START), (1, 2, after_stop), (1, 2, after_stop + 1000)]
+        );
+        assert_eq!(count_trips(&history), 1);
+    }
+
+    #[test]
+    fn given_a_stop_when_continue_then_joins_only_up_to_the_maximum_stop() {
+        for (stop, expected_trips) in [(MAX_STOP_MS, 1), (MAX_STOP_MS + 1, 2)] {
+            let mut history: History = new_history();
+            save_speed(&mut history, BOARD, START);
+            save_speed(&mut history, BOARD, START + stop);
+            continue_trip(&mut history);
+
+            assert_eq!(count_trips(&history), expected_trips, "{stop}");
+        }
+    }
+
+    #[test]
+    fn given_a_previous_trip_of_another_board_when_continue_then_does_not_join_them() {
+        let mut history: History = new_history();
+        save_speed(&mut history, "another board", START);
+        save_speed(&mut history, BOARD, START + 1000);
+        continue_trip(&mut history);
+
+        assert_eq!(count_trips(&history), 2);
+    }
+
+    #[test]
+    fn given_nothing_to_join_when_continue_then_changes_nothing() {
+        let mut history: History = new_history();
+        continue_trip(&mut history);
+        assert_eq!(count_trips(&history), 0);
+
+        save_speed(&mut history, BOARD, START);
+        continue_trip(&mut history);
+        assert_eq!(saved_readings(&history), [(1, 1, START)]);
+    }
+
+    #[test]
+    fn given_several_restarts_when_continue_each_time_then_everything_is_one_trip() {
+        let mut history: History = new_history();
+        save_speed(&mut history, BOARD, START);
+        for second in [1, 2] {
+            history.restart_trip();
+            save_speed(&mut history, BOARD, START + second * 1000);
+            continue_trip(&mut history);
+        }
+
+        assert_eq!(
+            saved_readings(&history),
+            [(1, 1, START), (1, 2, START + 1000), (1, 3, START + 2000)]
+        );
+        assert_eq!(count_trips(&history), 1);
     }
 }
